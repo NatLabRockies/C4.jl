@@ -1,13 +1,13 @@
-function SystemParams(datadir::String)
+function SystemParams(datadir::String, outages_type::String="static")
 
     system = load_system(datadir)
 
     thermaldir = joinpath(datadir, "thermal")
 
     load_existing_thermaltechs!(system, thermaldir)
-    load_existing_thermalsites!(system, thermaldir)
+    load_existing_thermalsites!(system, thermaldir, outages_type)
 
-    load_candidate_thermaltechs!(system, thermaldir)
+    load_candidate_thermaltechs!(system, thermaldir, outages_type)
 
     variabledir = joinpath(datadir, "variable")
 
@@ -76,7 +76,7 @@ function load_existing_thermaltechs!(system::SystemParams, datadir::String)
 
 end
 
-function load_existing_thermalsites!(system::SystemParams, datadir::String)
+function load_existing_thermalsites!(system::SystemParams, datadir::String, outages_type::String)
 
     n_timesteps = length(system.timesteps)
     techs = techset(system, ThermalExistingParams)
@@ -112,15 +112,20 @@ function load_existing_thermalsites!(system::SystemParams, datadir::String)
     load_sites_timeseries!(system, ThermalExistingParams, ratingpath,
         :rating, x -> x < 0.01 ? 0. : x)
 
-    mttfpath = joinpath(datadir, "existing_mttf.csv")
-    load_sites_timeseries!(system, ThermalExistingParams, mttfpath, :λ, x -> 1/x)
+    if outages_type == "time_dep"
+        mttfpath = joinpath(datadir, "existing_time_dep_mttf.csv")
+        mttrpath = joinpath(datadir, "existing_time_dep_mttr.csv")
+    else
+        mttfpath = joinpath(datadir, "existing_mttf.csv")
+        mttrpath = joinpath(datadir, "existing_mttr.csv")
+    end
 
-    mttrpath = joinpath(datadir, "existing_mttr.csv")
+    load_sites_timeseries!(system, ThermalExistingParams, mttfpath, :λ, x -> 1/x)
     load_sites_timeseries!(system, ThermalExistingParams, mttrpath, :μ, x -> 1/x)
 
 end
 
-function load_candidate_thermaltechs!(system::SystemParams, datadir::String)
+function load_candidate_thermaltechs!(system::SystemParams, datadir::String, outages_type::String)
 
     n_timesteps = length(system.timesteps)
 
@@ -155,10 +160,15 @@ function load_candidate_thermaltechs!(system::SystemParams, datadir::String)
     load_techs_timeseries!(system, ThermalCandidateParams, ratingpath,
         :rating, x -> x < 0.01 ? 0. : x)
 
-    mttfpath = joinpath(datadir, "candidate_mttf.csv")
-    load_techs_timeseries!(system, ThermalCandidateParams, mttfpath, :λ, x -> 1/x)
+    if outages_type == "time_dep"
+        mttfpath = joinpath(datadir, "candidate_time_dep_mttf.csv")
+        mttrpath = joinpath(datadir, "candidate_time_dep_mttr.csv")
+    else
+        mttfpath = joinpath(datadir, "candidate_mttf.csv")
+        mttrpath = joinpath(datadir, "candidate_mttr.csv")
+    end
 
-    mttrpath = joinpath(datadir, "candidate_mttr.csv")
+    load_techs_timeseries!(system, ThermalCandidateParams, mttfpath, :λ, x -> 1/x)
     load_techs_timeseries!(system, ThermalCandidateParams, mttrpath, :μ, x -> 1/x)
 
 end
