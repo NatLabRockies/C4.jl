@@ -174,8 +174,7 @@ end
 
 @testset "Pooled Chronologies for Multi-Dispatch-Year Expansion" begin
 
-    null_eues = [EUECuttingPlaneParams[]]
-    max_eues = [0.]
+    null_eue_params = EUEParameters.([0.])
 
     # Custom chronology with Y1 = A -> B, Y2 = C -> A
     chronologies = [DispatchProxyMappings([
@@ -187,7 +186,7 @@ end
         DispatchProxyMapping(3:4, [3, 1])
     ])]
 
-    cem = ExpansionProblem(sys, chronologies, null_eues, max_eues, optimizer,
+    cem = ExpansionProblem(sys, chronologies, null_eue_params, optimizer,
                            cem_voll=voll)
     solve!(cem)
 

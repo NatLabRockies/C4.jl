@@ -186,10 +186,8 @@ end
 
 @testset "Expansion Cost Scaling" begin
 
-    null_eue = [EUECuttingPlaneParams[]]
-    max_eues = [0.]
-
-    cem = ExpansionProblem(sys, [fullchrono], null_eue, max_eues, optimizer,
+    null_eue_params = EUEParameters.([0.])
+    cem = ExpansionProblem(sys, [fullchrono], null_eue_params, optimizer,
                            cem_voll=voll)
     solve!(cem)
 
