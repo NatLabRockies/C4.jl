@@ -31,6 +31,9 @@ using ..DispatchModel
 abstract type AdequacyParameters end
 abstract type AdequacyConstraints end
 
+# (JuMP.Model, SystemExpansion, AdequacyParameters) -> AdequacyConstraints
+function adequacy_constraints end
+
 include("thermal.jl")
 include("variable.jl")
 include("storage.jl")
@@ -38,11 +41,12 @@ include("storage.jl")
 include("build.jl")
 
 include("adequacyconstraints/eue.jl")
+include("adequacyconstraints/elcc_surface.jl")
 
-export ExpansionProblem, EUEParameters, EUECuttingPlaneParams,
+export ExpansionProblem, EUEParameters, ELCCSurfaceParameters,
        warmstart_builds!, solve!,
        capex, opex, cost, lcoe, co2_offset_cost, emissions_intensity,
-       nullestimator, neues_internal
+       nullestimator, neues_internal, elccs_internal
 
 mutable struct ExpansionProblem{T <: AdequacyConstraints}
 
@@ -219,6 +223,8 @@ neues_internal(prob::ExpansionProblem{EUEConstraints}) = [
     eue_internal(constrs) / avg_annual_energy(prob.system, i) * 1e6
     for (i, constrs) in enumerate(prob.adequacyconstraints)]
 
+elccs_internal(prob::ExpansionProblem{ELCCSurfaceConstraints}) = [
+    elcc_internal(constrs) for constrs in prob.adequacyconstraints]
 
 function warmstart_builds!(prob::ExpansionProblem, prev_prob::ExpansionProblem)
     warmstart_builds!.(prob.builds.thermaltechs, prev_prob.builds.thermaltechs)

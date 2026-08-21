@@ -17,7 +17,7 @@ using ..Data
 import ..powerunits_MW, ..maxpower, ..maxenergy, ..N_HOURS_IN_DAY,
        ..JuMP_LessThanConstraintRef, ..JuMP_EqualToConstraintRef, ..solve!
 
-export AdequacyProblem, AdequacyResult, solve, neue, neues,
+export AdequacyProblem, AdequacyResult, solve, neue, neues, elccs,
     neue_estimates, eue_estimates, lole_estimates,
     neue_estimate, eue_estimate, lole_estimate
 
@@ -179,6 +179,23 @@ function collect!(
 
     return
 
+end
+
+function eue_estimate(prob::AdequacyProblem, acc::InvestmentYearAdequacyAccumulator)
+
+    n_dispyears = n_dispatch_years(prob.sys.times)
+
+    eue = acc.eue_sum / n_dispyears
+    eue_stdev = sqrt(acc.eue_sum_variance) / n_dispyears
+    eue_stderr = eue_stdev / sqrt(prob.samples)
+
+    return eue, eue_stderr
+
+end
+
+function deue_firm(acc::InvestmentYearAdequacyAccumulator)
+    dEUEs_mean, _ = mean_var(acc.generation_dEUEs)
+    return sum(dEUEs_mean)
 end
 
 struct AdequacyResult
@@ -345,65 +362,72 @@ end
 
 function solve(prob::AdequacyProblem)
 
-    n_threads = prob.threaded ? nthreads() : 1
-
     n_invyears = n_investment_years(prob.sys.times)
-    n_timesteps_total = n_dispatch_hours(prob.sys.times)
-    n_storages = length(prob.sys.storagetechs_existing)
-
-    results = Vector{InvestmentYearAdequacyAccumulator}(undef, n_invyears)
 
     println("Running RA checks...")
+    results = [solve_invyear(prob, invyear) for invyear in 1:n_invyears]
 
-    for invyear in eachindex(results)
+    return AdequacyResult(prob, results)
 
-        result_invyear = InvestmentYearAdequacyAccumulator(
-            n_timesteps_total, n_storages, prob.samples)
+end
 
-        for (d, d_range) in enumerate(dispatch_year_dayranges(prob.sys.times))
+function solve_invyear(prob::AdequacyProblem, invyear::Int)
 
-            println("Investment Year $invyear \t Dispatch Year $d")
+    n_storages = length(prob.sys.storagetechs_existing)
+    n_timesteps_total = n_dispatch_hours(prob.sys.times)
 
-            samples_in = Channel{Int}()
-            results_out = Channel{DispatchYearAdequacyAccumulator}(n_threads)
+    result = InvestmentYearAdequacyAccumulator(
+        n_timesteps_total, n_storages, prob.samples)
 
-            params = AdequacyParams(prob.sys, d_range, invyear)
+    for (d, d_range) in enumerate(dispatch_year_dayranges(prob.sys.times))
 
-            @spawn makeseeds(samples_in, prob.samples)
+        println("Investment Year $invyear \t Dispatch Year $d")
+        result_dispyear = solve_dispatchyear(prob, d_range, invyear)
 
-            if prob.threaded
-
-                for _ in 1:n_threads
-                    @spawn solve_singlethreaded(prob, params, samples_in, results_out)
-                end
-
-                result_out = take!(results_out)
-
-                for _ in 2:n_threads
-                    merge!(result_out, take!(results_out))
-                end
-
-                close(results_out)
-
-            else
-
-                solve_singlethreaded(prob, params, samples_in, results_out)
-                result_out = take!(results_out)
-                close(results_out)
-
-            end
-
-            # TODO: Eventually collect results directly out of results Channel?
-            timesteps = dayrange_to_hourrange(d_range)
-            collect!(result_invyear, result_out, timesteps)
-
-        end
-
-        results[invyear] = result_invyear
+        # TODO: Eventually collect results directly out of results Channel?
+        timesteps = dayrange_to_hourrange(d_range)
+        collect!(result, result_dispyear, timesteps)
 
     end
 
-    return AdequacyResult(prob, results)
+    return result
+
+end
+
+function solve_dispatchyear(
+    prob::AdequacyProblem, d_range::UnitRange{Int}, invyear::Int)
+
+    n_threads = prob.threaded ? nthreads() : 1
+
+    samples_in = Channel{Int}()
+    results_out = Channel{DispatchYearAdequacyAccumulator}(n_threads)
+
+    params = AdequacyParams(prob.sys, d_range, invyear)
+
+    @spawn makeseeds(samples_in, prob.samples)
+
+    if prob.threaded
+
+        for _ in 1:n_threads
+            @spawn solve_singlethreaded(prob, params, samples_in, results_out)
+        end
+
+        result = take!(results_out)
+
+        for _ in 2:n_threads
+            merge!(result, take!(results_out))
+        end
+
+    else
+
+        solve_singlethreaded(prob, params, samples_in, results_out)
+        result = take!(results_out)
+
+    end
+
+    close(results_out)
+
+    return result
 
 end
 
@@ -426,6 +450,7 @@ neue_estimate(res::AdequacyResult, i::Int) =
 neue_estimates(res::AdequacyResult) =
     [neue_estimate(res, i) for i in 1:n_investment_years(res.times)]
 
+include("elcc.jl")
 include("export.jl")
 
 end
