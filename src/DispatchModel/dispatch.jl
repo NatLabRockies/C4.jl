@@ -1,36 +1,129 @@
-struct ThermalDispatch{G<:ThermalTechnology}
+struct ThermalDispatch{G<:DispatchableThermalTech}
 
     dispatch::Vector{JuMP.VariableRef}
+    units_committed::Vector{JuMP.VariableRef}
+    units_startup::Vector{JuMP.VariableRef}
+    units_shutdown::Vector{JuMP.VariableRef}
+
+    units_committed_max::Vector{JuMP_LessThanConstraintRef}
+    commitment_state::Vector{JuMP_EqualToConstraintRef}
+    min_up_time::Vector{JuMP_LessThanConstraintRef}
+    min_down_time::Vector{JuMP_LessThanConstraintRef}
     dispatch_max::Vector{JuMP_LessThanConstraintRef}
+    dispatch_min::Vector{JuMP_LessThanConstraintRef}
+    ramp_up_max::Vector{JuMP_LessThanConstraintRef}
+    ramp_down_max::Vector{JuMP_LessThanConstraintRef}
 
     tech::G
 
     function ThermalDispatch(
-        m::JuMP.Model, tech::G, period::TimePeriod
-    ) where G <: ThermalTechnology
+        m::JuMP.Model, tech::G, invyear::Int, period::DispatchDay;
+        unit_commitment::Bool=true
+    ) where G <: DispatchableThermalTech
 
-        T = length(period)
-        ts = period.timesteps
+        T = N_HOURS_IN_DAY
 
         dispatch = @variable(m, [1:T], lower_bound = 0)
-        fullname = join([name(tech), period.name], ",")
+        fullname = join([invyear, name(tech), period.name], ",")
         varnames!(dispatch, "tech_dispatch[$(fullname)]", 1:T)
 
-        dispatch_max = @constraint(m, [t in 1:T],
-            dispatch[t] <= nameplatecapacity(tech))
+        if unit_commitment
 
-        return new{G}(dispatch, dispatch_max, tech)
+            units_committed = @variable(m, [1:T], integer=true, lower_bound = 0)
+            varnames!(units_committed, "tech_units_committed[$(fullname)]", 1:T)
+
+            units_startup = @variable(m, [1:T], integer=true, lower_bound = 0)
+            varnames!(units_startup, "tech_units_startup[$(fullname)]", 1:T)
+
+            units_shutdown = @variable(m, [1:T], integer=true, lower_bound = 0)
+            varnames!(units_shutdown, "tech_units_shutdown[$(fullname)]", 1:T)
+
+            units_committed_max = @constraint(m, [t in 1:T],
+                units_committed[t] <= num_units(tech, invyear))
+
+            commitment_state = @constraint(m, [t in 1:T],
+                units_committed[t] == units_committed[prev_t(t, T)] + units_startup[t] - units_shutdown[t])
+
+            min_up_time = @constraint(m, [t in 1:T],
+                sum(units_startup[tt] for tt in last_n(t, min_uptime(tech), T)) <= units_committed[t])
+
+            min_down_time = @constraint(m, [t in 1:T],
+                sum(units_shutdown[tt] for tt in last_n(t, min_downtime(tech), T)) <= num_units(tech, invyear) - units_committed[t])
+
+            dispatch_max = @constraint(m, [t in 1:T],
+                dispatch[t] <= unit_size(tech) * units_committed[t])
+
+            dispatch_min = @constraint(m, [t in 1:T],
+                min_gen(tech) * units_committed[t] <= dispatch[t])
+
+            ramp_up_max = @constraint(m, [t in 1:T],
+                dispatch[t] - dispatch[prev_t(t, T)] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - min_gen(tech) * units_shutdown[t] + max(min_gen(tech), max_unit_ramp(tech)) * units_startup[t]
+                )
+
+            ramp_down_max = @constraint(m, [t in 1:T],
+                dispatch[prev_t(t, T)] - dispatch[t] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - min_gen(tech) * units_startup[t] + max(min_gen(tech), max_unit_ramp(tech)) * units_shutdown[t]
+                )
+
+        else
+
+            # TODO: This should probably be a whole other dispatch struct
+            #       that shares an abstract ThermalDispatch parent with the
+            #       UC case
+
+            # No UC: dispatch-only, bounded by nameplatecapacity.
+            # No commitment vars, no startup/shutdown
+            units_committed     = JuMP.VariableRef[]
+            units_startup       = JuMP.VariableRef[]
+            units_shutdown      = JuMP.VariableRef[]
+
+            units_committed_max = JuMP_LessThanConstraintRef[]
+            commitment_state    = JuMP_EqualToConstraintRef[]
+            min_up_time         = JuMP_LessThanConstraintRef[]
+            min_down_time       = JuMP_LessThanConstraintRef[]
+
+            # TODO: Change this to rated capacity (incorporate deterministic derates)?
+            dispatch_max = @constraint(m, [t in 1:T],
+                dispatch[t] <= nameplatecapacity(tech, invyear))
+
+            dispatch_min  = JuMP_LessThanConstraintRef[]
+
+            ramp_up_max = @constraint(m, [t in 1:T],
+                dispatch[t] - dispatch[prev_t(t, T)] <= max_unit_ramp(tech) * num_units(tech, invyear))
+
+            ramp_down_max = @constraint(m, [t in 1:T],
+                dispatch[prev_t(t, T)] - dispatch[t] <= max_unit_ramp(tech) * num_units(tech, invyear))
+
+        end
+
+        return new{G}(dispatch, units_committed, units_startup, units_shutdown, units_committed_max, commitment_state, dispatch_max, min_up_time, min_down_time, dispatch_min, ramp_up_max, ramp_down_max, tech)
 
     end
 
 end
 
-cost(dispatch::ThermalDispatch) =
-    sum(dispatch.dispatch) * cost_generation(dispatch.tech)
+cost(dispatch::ThermalDispatch, i::Int) =
+    cost_startup(dispatch.tech, i) * sum(dispatch.units_startup, init=0) +
+    cost_generation(dispatch.tech, i) * sum(dispatch.dispatch)
+
+co2(dispatch::ThermalDispatch) =
+    co2_startup(dispatch.tech) * sum(dispatch.units_startup, init=0) +
+    co2_generation(dispatch.tech) * sum(dispatch.dispatch)
 
 name(dispatch::ThermalDispatch) = name(dispatch.tech)
 
-struct StorageDispatch{S<:StorageTechnology}
+prev_t(t::Int, T::Int) = t == 1 ? T : t - 1
+
+function last_n(t::Int, n::Int, T::Int)
+    inds = Vector{Int}(undef, n)
+    for i in n:-1:1
+        inds[i] = t
+        t = prev_t(t, T)
+    end
+    return inds
+end
+
+
+struct StorageDispatch{S<:DispatchableStorageTech}
 
     charge::Vector{JuMP.VariableRef}
     discharge::Vector{JuMP.VariableRef}
@@ -51,25 +144,25 @@ struct StorageDispatch{S<:StorageTechnology}
     stor::S
 
     function StorageDispatch(
-        m::JuMP.Model, stor::S, period::TimePeriod) where S <: StorageTechnology
+        m::JuMP.Model, stor::S, invyear::Int, period::DispatchDay) where S <: DispatchableStorageTech
 
-        T = length(period)
+        T = N_HOURS_IN_DAY
 
         charge = @variable(m, [1:T], lower_bound = 0)
-        fullname = join([name(stor), period.name], ",")
+        fullname = join([invyear, name(stor), period.name], ",")
         varnames!(charge, "stor_charge[$(fullname)]", 1:T)
 
         discharge = @variable(m, [1:T], lower_bound = 0)
         fullname = join([name(stor), period.name], ",")
         varnames!(discharge, "stor_discharge[$(fullname)]", 1:T)
 
-        capacity = maxpower(stor)
+        capacity = maxpower(stor, invyear)
         eff = sqrt(roundtrip_efficiency(stor))
 
         charge_max = @constraint(m, [t in 1:T], charge[t] <= capacity)
         discharge_max = @constraint(m, [t in 1:T], discharge[t] <= capacity)
 
-        e_net = @variable(m)
+        e_net = @variable(m, base_name="stor_ΔE_net[$(fullname)]")
         e_net_def = @constraint(m, e_net == eff * sum(charge) - 1/eff * sum(discharge))
 
         e_high = @variable(m, base_name="stor_ΔE_high[$(fullname)]")
@@ -96,10 +189,10 @@ name(dispatch::StorageDispatch) =
 usage(dispatch::StorageDispatch) =
     sum(dispatch.charge) + sum(dispatch.discharge)
 
-cost(dispatch::StorageDispatch) =
-    usage(dispatch) * operating_cost(dispatch.stor)
+cost(dispatch::StorageDispatch, i::Int) =
+    usage(dispatch) * operating_cost(dispatch.stor, i)
 
-struct VariableDispatch{V<:VariableTechnology}
+struct VariableDispatch{V<:DispatchableVariableTech}
 
     dispatch::Vector{JuMP.VariableRef}
     dispatch_max::Vector{JuMP_LessThanConstraintRef}
@@ -107,18 +200,17 @@ struct VariableDispatch{V<:VariableTechnology}
     tech::V
 
     function VariableDispatch(
-        m::JuMP.Model, tech::V, period::TimePeriod
-    ) where V <: VariableTechnology
+        m::JuMP.Model, tech::V, invyear::Int, period::DispatchDay
+    ) where V <: DispatchableVariableTech
 
-        T = length(period)
-        ts = period.timesteps
+        d = period.dispatchday_idx
 
-        dispatch = @variable(m, [1:T], lower_bound = 0)
-        fullname = join([name(tech), period.name], ",")
-        varnames!(dispatch, "tech_dispatch[$(fullname)]", 1:T)
+        dispatch = @variable(m, [1:N_HOURS_IN_DAY], lower_bound = 0)
+        fullname = join([invyear, name(tech), period.name], ",")
+        varnames!(dispatch, "tech_dispatch[$(fullname)]", 1:N_HOURS_IN_DAY)
 
-        dispatch_max = @constraint(m, [t in 1:T],
-            dispatch[t] <= availablecapacity(tech, ts[t]))
+        dispatch_max = @constraint(m, [h in 1:N_HOURS_IN_DAY],
+            dispatch[h] <= availablecapacity(tech, invyear, d, h))
 
         return new{V}(dispatch, dispatch_max, tech)
 
@@ -126,15 +218,16 @@ struct VariableDispatch{V<:VariableTechnology}
 
 end
 
-cost(dispatch::VariableDispatch) =
-    sum(dispatch.dispatch) * cost_generation(dispatch.tech)
+cost(dispatch::VariableDispatch, i::Int) =
+    sum(dispatch.dispatch) * cost_generation(dispatch.tech, i)
 
 name(dispatch::VariableDispatch) = name(dispatch.tech)
 
 
-struct SystemDispatch{S<:System}
+struct SystemDispatch{S<:DispatchableSystem}
 
-    period::TimePeriod
+    period::DispatchDay
+    invyear::Int
 
     thermaltechs::Vector{ThermalDispatch}
     variabletechs::Vector{VariableDispatch}
@@ -148,31 +241,31 @@ struct SystemDispatch{S<:System}
     system::S
 
     function SystemDispatch(
-        m::JuMP.Model, system::S, period::TimePeriod, voll::Float64
-    ) where { S <: System }
+        m::JuMP.Model, system::S, invyear::Int, period::DispatchDay, voll::Float64;
+        unit_commitment::Bool=true
+    ) where { S <: DispatchableSystem }
 
-        n_timesteps = length(period)
-        ts = period.timesteps
+        d = period.dispatchday_idx
 
-        thermaldispatch = [ThermalDispatch(m, tech, period)
+        thermaldispatch = [ThermalDispatch(m, tech, invyear, period, unit_commitment=unit_commitment)
                            for tech in thermaltechs(system)]
 
-        variabledispatch = [VariableDispatch(m, tech, period)
+        variabledispatch = [VariableDispatch(m, tech, invyear, period)
                             for tech in variabletechs(system)]
 
-        storagedispatch = [StorageDispatch(m, tech, period)
+        storagedispatch = [StorageDispatch(m, tech, invyear, period)
                            for tech in storagetechs(system)]
 
-        unserved_energy = isnan(voll) ? nothing : @variable(m, [1:n_timesteps], lower_bound=0)
+        unserved_energy = isnan(voll) ? nothing : @variable(m, [1:N_HOURS_IN_DAY], lower_bound=0)
 
-        powerbalance = @constraint(m, [t in 1:n_timesteps],
-                demand(system, ts[t]) ==
-                sum(gen.dispatch[t] for gen in thermaldispatch)
-                + sum(gen.dispatch[t] for gen in variabledispatch)
-                + sum(stor.dispatch[t] for stor in storagedispatch)
-                + (isnan(voll) ? 0 : unserved_energy[t]))
+        powerbalance = @constraint(m, [h in 1:N_HOURS_IN_DAY],
+                demand(system, invyear, d, h) ==
+                sum(gen.dispatch[h] for gen in thermaldispatch)
+                + sum(gen.dispatch[h] for gen in variabledispatch)
+                + sum(stor.dispatch[h] for stor in storagedispatch)
+                + (isnan(voll) ? 0 : unserved_energy[h]))
 
-        new{S}(period, thermaldispatch, variabledispatch, storagedispatch,
+        new{S}(period, invyear, thermaldispatch, variabledispatch, storagedispatch,
                unserved_energy, voll, powerbalance, system)
 
     end
@@ -181,10 +274,27 @@ end
 
 name(dispatch::SystemDispatch) = name(dispatch.system)
 
-demand(dispatch::SystemDispatch, t::Int) = demand(dispatch.system, t)
+demand(dispatch::SystemDispatch) = sum(
+    demand(dispatch.system, dispatch.invyear, dispatch.period.dispatchday_idx, h)
+    for h in 1:N_HOURS_IN_DAY)
 
-cost(dispatch::SystemDispatch) =
-    sum(cost(thermaltech) for thermaltech in dispatch.thermaltechs; init=0) +
-    sum(cost(variabletech) for variabletech in dispatch.variabletechs; init=0) +
-    sum(cost(storagetech) for storagetech in dispatch.storagetechs; init=0) +
-    (isnan(dispatch.voll) ? 0 : sum(dispatch.unserved_energy) * (dispatch.voll * powerunits_MW))
+function cost(dispatch::SystemDispatch)
+
+    cost_thermal = sum(cost(thermaltech, dispatch.invyear)
+                       for thermaltech in dispatch.thermaltechs; init=0)
+
+    cost_variable = sum(cost(variabletech, dispatch.invyear)
+                        for variabletech in dispatch.variabletechs; init=0)
+
+    cost_storage = sum(cost(storagetech, dispatch.invyear)
+                       for storagetech in dispatch.storagetechs; init=0)
+
+    cost_shortfall = isnan(dispatch.voll) ? 0 :
+        sum(dispatch.unserved_energy) * (dispatch.voll * powerunits_MW)
+
+    return cost_thermal + cost_variable + cost_storage + cost_shortfall
+
+end
+
+co2(dispatch::SystemDispatch) =
+    sum(co2(thermaltech) for thermaltech in dispatch.thermaltechs; init=0)

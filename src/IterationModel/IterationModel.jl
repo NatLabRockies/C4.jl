@@ -17,49 +17,53 @@ import JuMP: value
 export iterate_ra_cem
 
 function iterate_ra_cem(
-    sys::SystemParams, base_chronology::TimeProxyAssignment,
-    max_neue::Float64, optimizer; neue_tol::Float64=.01,
+    sys::SystemParams, base_chronologies::Vector{DispatchProxyMappings},
+    max_neue::Float64, optimizer; ra_optimizer=nothing,
+    neue_tol::Float64=.001,
     nsamples::Int=1000, skip_existing_stress_periods::Bool=false,
+    co2_intensity_max::Vector{Float64}=Float64[], # kg/MWh
+    co2_offset_price::Float64=9999., # $/tonne CO2
     timeout::Float64=Inf, first_feasible::Bool=true,
     aspp::Bool=true, endog_risk::Bool=true, outfile::String="",
-    check_dispatch::Bool=false, check_dispatch_voll::Float64=NaN)
+    check_dispatch_invyears::Vector{Int}=Int[], check_dispatch_voll::Real=NaN,
+    unit_commitment::Bool=true, wacc::Float64=0.,
+    cem_voll::Float64=NaN)
+
+    if isnothing(ra_optimizer)
+        ra_optimizer = optimizer
+    end
 
     persist = length(outfile) > 0
     timeout += time()
 
-    neue_factor = total_demand(sys) * 1e-6
-    max_eue = max_neue * neue_factor
+    avg_annual_energies = [
+        avg_annual_energy(sys, i) for i in eachindex(base_chronologies)]
+    max_eues = max_neue .* avg_annual_energies .* 1e-6 # in avg annual powerunits_MWh
 
     ram_start = now()
-    ram = AdequacyProblem(sys, optimizer, samples=nsamples)
+    ram = AdequacyProblem(sys, ra_optimizer, samples=nsamples)
     ram_result = solve(ram)
     ram_end = now()
 
-    println("NEUE: ", neue(ram_result))
-    println("LOLE: ", sum(ram_result.lolps))
-    # println("LOLPs: ", ram_result.lolps)
-    # println("EUEs: ", ram_result.eues)
-    # println("Generation dEUE: ", ram_result.generation_dEUEs)
-    # println("Storage Power dEUE: ", ram_result.storage_power_dEUEs)
-    # println("Storage Energy dEUE: ", ram_result.storage_energy_dEUEs)
-    #show_neues(ram_result)
+    println("NEUEs: ", neues(ram_result))
+    println("LOLEs: ", ram_result.lole)
 
     aug_start = now()
 
-    chronology = if aspp
-        add_stressperiod(sys, base_chronology, ram_result,
-                         skip_existing=skip_existing_stress_periods)
+    chronologies = if aspp
+        [add_stressperiod(sys, invyear, chrono, ram_result,
+                          skip_existing=skip_existing_stress_periods)
+         for (invyear, chrono) in enumerate(base_chronologies)]
     else
-        base_chronology
+        base_chronologies
     end
-
 
     aug_end = now()
 
     if persist
         store_start = now()
         con = DBInterface.connect(DuckDB.DB, outfile)
-        store(con, sys)
+        store(con, sys, wacc)
         store_iteration(con, 0)
         store_iteration_step(con, 0, "adequacy", ram_start => ram_end)
         store(con, 0, ram_result)
@@ -71,21 +75,34 @@ function iterate_ra_cem(
     sys_built = nothing
     cem = nothing
     prev_cem = nothing
-    # Shouldn't we use initial RA results here? Right now they're only used for ASPP
-    eue_estimator = EUECuttingPlaneParams[]
     n_iters = 0
+
+    # Shouldn't we use initial RA results here? Right now they're only used for ASPP
+    eue_estimator = [EUECuttingPlaneParams[] for i in eachindex(base_chronologies)]
 
     while (time() < timeout)
 
         n_iters += 1
         cem_start = now()
 
-        cem = ExpansionProblem(sys, chronology, eue_estimator, max_eue, optimizer)
+        cem = ExpansionProblem(sys, chronologies, eue_estimator, max_eues,
+                               optimizer,
+                               co2_intensity_max=co2_intensity_max,
+                               co2_offset_price=co2_offset_price,
+                               unit_commitment=unit_commitment,
+                               wacc=wacc,
+                               cem_voll=cem_voll)
+
         isnothing(prev_cem) || warmstart_builds!(cem, prev_cem)
 
-        # println("Recurrences:")
-        # for recc in cem.economicdispatch.recurrences
-        #     println(recc.repetitions, " x ", recc.dispatch.period.name)
+        # println("Dispatch Recurrences:")
+        # for (iy, seq) in enumerate(cem.dispatches)
+        #     for (dy, dy_recc) in enumerate(seq.recurrences)
+        #         println("InvYear ", iy, ", DispYear ", dy)
+        #         for recc in dy_recc
+        #             println("\t", recc.repetitions, " x ", recc.dispatch.period.name)
+        #         end
+        #     end
         # end
 
         solve!(cem)
@@ -93,47 +110,64 @@ function iterate_ra_cem(
 
         ram_start = now()
         sys_built = SystemParams(cem)
-        ram = AdequacyProblem(sys_built, optimizer, samples=nsamples)
+        ram = AdequacyProblem(sys_built, ra_optimizer, samples=nsamples)
         ram_result = solve(ram)
         ram_end = now()
 
-        println("NEUE: ", neue(ram_result))
-        println("LOLE: ", sum(ram_result.lolps))
-        # println("LOLPs: ", ram_result.lolps)
-        # println("EUEs: ", ram_result.eues)
-        # println("Generation dEUE: ", ram_result.generation_dEUEs)
-        # println("Storage Power dEUE: ", ram_result.storage_power_dEUEs)
-        # println("Storage Energy dEUE: ", ram_result.storage_energy_dEUEs)
+        cem_neues = neues_internal(cem)
+        println("CEM NEUEs: ", cem_neues)
 
-        is_adequate = neue(ram_result) <= max_neue * (1 + neue_tol)
+        ram_neues = neues(ram_result)
+        println("RAM NEUEs: ", ram_neues)
+        println("RAM LOLEs: ", ram_result.lole)
+
+       any(cem_neues .> ram_neues .* (1 + neue_tol)) &&
+           @error("CEM overestimated true EUE - potential EUE surface problem")
+
+        is_adequate = all(
+            neue(ram_result, i) <= max_neue * (1 + neue_tol)
+            for i in eachindex(base_chronologies))
 
         aug_start = now()
 
         if aspp
-            chronology = add_stressperiod(
-                sys, chronology, ram_result,
-                skip_existing=skip_existing_stress_periods)
+            chronologies = [
+                add_stressperiod(sys, invyear, chrono, ram_result,
+                                 skip_existing=skip_existing_stress_periods)
+                 for (invyear, chrono) in enumerate(chronologies)]
         end
 
         if endog_risk
-            push!(eue_estimator, EUECuttingPlaneParams(cem.builds, ram_result))
+            for i in eachindex(base_chronologies)
+                push!(eue_estimator[i], EUECuttingPlaneParams(cem.builds, ram_result, i))
+            end
         end
 
         aug_end = now()
 
         if persist
+
             store_start = now()
+
             store_iteration(con, n_iters)
             store_iteration_step(con, n_iters, "expansion", cem_start => cem_end)
             store_iteration_step(con, n_iters, "adequacy", ram_start => ram_end)
             store_iteration_step(con, n_iters, "augmentation", aug_start => aug_end)
+
             store(con, n_iters, cem.builds)
-            store(con, n_iters, cem.economicdispatch)
+
+            for (i, dispatch) in enumerate(cem.dispatches)
+                store(con, n_iters, i, dispatch, sys_built.times)
+            end
+
             store(con, n_iters, ram_result)
+
             DBInterface.execute(con, "CHECKPOINT")
+
             store_end = now()
             store_iteration_step(con, n_iters, "persistence", store_start => store_end)
             DBInterface.execute(con, "CHECKPOINT")
+
         end
 
         prev_cem = cem
@@ -144,78 +178,98 @@ function iterate_ra_cem(
 
     end
 
-    pcm = nothing
+    pcms = nothing
 
-    if (aspp || endog_risk) && check_dispatch
+    if (aspp || endog_risk) && !isempty(check_dispatch_invyears)
 
         pcm_start = now()
         n_iters += 1
-        fullchrono = fullchronologyperiods(sys_built, daylength=base_chronology.daylength)
-        pcm = DispatchProblem(sys_built, EconomicDispatch, fullchrono,
-                              optimizer, check_dispatch_voll)
-        solve!(pcm)
+        persist && store_iteration(con, n_iters)
+
+        for i in check_dispatch_invyears
+
+            co2_limit = length(co2_intensity_max) > 0 ? co2_intensity_max[i] : NaN
+
+            for dy in 1:n_dispatch_years(sys_built.times)
+
+                yearchrono = fullchronologyperiods(sys_built, dy)
+
+                pcm = DispatchProblem(
+                    sys_built, i, yearchrono, optimizer;
+                    co2_intensity_max=co2_limit,
+                    co2_offset_price=co2_offset_price,
+                    voll=check_dispatch_voll,
+                    unit_commitment=false)
+
+                solve!(pcm)
+
+                if persist
+                    store(con, n_iters, pcm.invyear, pcm.dispatch, pcm.system.times)
+                    DBInterface.execute(con, "CHECKPOINT")
+                end
+
+            end
+
+        end
+
         pcm_end = now()
 
         if persist
-            store_iteration(con, n_iters)
             store_iteration_step(con, n_iters, "dispatch", pcm_start => pcm_end)
-            store(con, n_iters, pcm.dispatch)
+            DBInterface.execute(con, "CHECKPOINT")
         end
 
     end
 
-    return cem, ram_result, pcm
+    return cem, ram_result, pcms
 
 end
 
 function add_stressperiod(
-    sys::SystemParams, times::TimeProxyAssignment, adequacy::AdequacyResult;
+    sys::SystemParams, invyear::Int,
+    times::DispatchProxyMappings, adequacy::AdequacyResult;
     skip_existing::Bool=false
 )
 
-    # TODO: Could use gen_dEUEs now instead of EUE? Would capture storage
-    #       charging opportunities
-    days = reshape(adequacy.eues, times.daylength, :)
-    days = vec(sum(days, dims=1))
-    og_new_day = argmax(days)
+    # Don't bother adding a stress period if there's no unserved energy
+    adequacy.eue[invyear] < 1e-4 && return times
 
-    new_day = og_new_day
-    new_day_first_hour = (new_day - 1) * times.daylength + 1
+    # TODO: Investigate using adequacy.generation_dEUEs (or both)?
+    day_eues = vec(sum(adequacy.eues[:, :, invyear], dims=1))
+    og_new_day_idx = argmax(day_eues)
 
-    while already_included(new_day_first_hour, times.periods)
+    new_day_idx = og_new_day_idx
+
+    while already_included(new_day_idx, times.days)
 
         skip_existing && return times
 
-        new_day = new_day > 1 ? new_day - 1 : length(days)
-        new_day_first_hour = (new_day - 1) * times.daylength + 1
+        new_day_idx = new_day_idx > 1 ? new_day_idx - 1 : length(day_eues)
 
-        if new_day == og_new_day
+        if new_day_idx == og_new_day_idx
             @warn("No unmodeled stress periods left to add")
             return times
         end
 
     end
 
-    ts = new_day_first_hour:(new_day_first_hour+times.daylength-1)
-    name = string(Date(sys.timesteps[new_day_first_hour]))
-    new_period = TimePeriod(ts, name)
+    year, dayofyear = year_dayofyear(new_day_idx, sys.times)
+    name = "Y$year D$dayofyear"
+    new_day = DispatchDay(name, new_day_idx, sys.times)
     println("Adding period: $name")
 
-    new_periods = [times.periods; new_period]
+    new_days = [times.days; new_day]
 
-    new_days = copy(times.days)
-    new_days[new_day] = length(new_periods)
+    new_mappings = deepcopy(times.mappings)
 
-    return TimeProxyAssignment(new_periods, new_days)
+    dy, ddoy = year_dayofyear(new_day_idx, sys.times)
+    new_mappings[dy].mapping[ddoy] = length(new_days)
+
+    return DispatchProxyMappings(new_days, new_mappings)
 
 end
 
-already_included(hour::Int, periods::Vector{TimePeriod}) =
-    any(p -> in(hour, p.timesteps), periods)
-
-function represented_timeslices(time::TimeProxyAssignment, p::Int)
-    T = time.daylength
-    return [((d-1)*T+1):(d*T) for d in findall(isequal(p), time.days)]
-end
+already_included(day_idx::Int, days::Vector{DispatchDay}) =
+    any(d -> d.dispatchday_idx == day_idx, days)
 
 end

@@ -1,10 +1,30 @@
-struct SystemParams <: System
+const SiteParams = Union{
+    ThermalExistingSiteParams,
+    VariableExistingSiteParams, VariableCandidateSiteParams,
+    StorageExistingSiteParams
+}
+
+name(site::SiteParams) = site.name
+
+const TechnologyParams = Union{
+    ThermalExistingParams, ThermalCandidateParams,
+    VariableExistingParams, VariableCandidateParams,
+    StorageExistingParams, StorageCandidateParams
+}
+
+name(tech::TechnologyParams) = tech.name
+
+const EntityParams = Union{TechnologyParams, SiteParams, FuelParams}
+
+struct SystemParams <: DispatchableSystem
 
     name::String
 
-    timesteps::StepRange{DateTime,Hour}
+    times::TimeIndices
 
-    demand::Vector{Float64}
+    demand::DispatchDataArray{Float64}
+
+    fuels::Vector{FuelParams}
 
     thermaltechs_existing::Vector{ThermalExistingParams}
     thermaltechs_candidate::Vector{ThermalCandidateParams}
@@ -18,8 +38,14 @@ struct SystemParams <: System
 end
 
 name(sys::SystemParams) = sys.name
-demand(sys::SystemParams, t::Int) = sys.demand[t]
-total_demand(sys::SystemParams) = sum(sys.demand)
+
+demand(sys::SystemParams, invyear::Int, day::Int, hour::Int) =
+    sys.demand[hour, day, invyear]
+
+total_demand(sys::SystemParams, invyear::Int) = sum(sys.demand[:, :, invyear])
+
+avg_annual_energy(sys::SystemParams, invyear::Int) =
+    total_demand(sys, invyear) / n_dispatch_years(sys.times)
 
 thermaltechs(sys::SystemParams) = sys.thermaltechs_existing
 variabletechs(sys::SystemParams) = sys.variabletechs_existing
@@ -43,82 +69,69 @@ techs(sys::SystemParams, ::Type{StorageExistingParams}) =
 techs(sys::SystemParams, ::Type{StorageCandidateParams}) =
     sys.storagetechs_candidate
 
-get_tech(
-    sys::SystemParams,
-    techtype::Type{<:TechnologyParams},
-    techname::String
-) = last(getbyname(techs(sys, techtype), techname))
+sites(sys::SystemParams, sitetype::Type{<:SiteParams}) =
+    [site for tech in techs(sys, tech(sitetype)) for site in tech.sites]
 
-techset(system::SystemParams, techtype::Type{<:TechnologyParams}) =
-    Set(tech.name for tech in techs(system, techtype))
-
-function get_site(
-    system::SystemParams,
-    techtype::Type{<:TechnologyParams},
-    techname::String,
-    sitename::String
-)
-
-    tech = get_tech(system, techtype, techname)
-    return last(getbyname(tech.sites, sitename))
-
-end
-
-function techsiteset(system::SystemParams, techtype::Type{<:TechnologyParams})
-    result = Set{Tuple{String,String}}()
-    for tech in techs(system, techtype)
-        for site in tech.sites
-            push!(result, (tech.name, site.name))
-        end
-    end
-    return result
-end
-
-function getbyname(vals::Vector{T}, name::String) where T
+function get_entity(sys::SystemParams, entitytype::Type{<:EntityParams}, name::String)
+    vals = entities(sys, entitytype)
     i = findfirst(x -> x.name == name, vals)
     isnothing(i) && error("Could not find entity with name $name")
     return i, vals[i]
 end
 
-function daycount(sys::SystemParams, daylength::Int)
-    n_periods = length(sys.timesteps)
-    n_days, remainder = divrem(n_periods, daylength)
-    iszero(remainder) ||
-        error("SystemParams timesteps ($(n_periods)) should be a multiple of daylength ($(daylength))")
-    return n_days
-end
+entitynames(sys::SystemParams, entitytype::Type{<:EntityParams}) =
+    Set(entity.name for entity in entities(sys, entitytype))
 
+entities(sys::SystemParams, ::Type{FuelParams}) = sys.fuels
+
+entities(sys::SystemParams, techtype::Type{<:TechnologyParams}) =
+    techs(sys,  techtype)
+
+entities(sys::SystemParams, sitetype::Type{<:SiteParams}) =
+    sites(sys,  sitetype)
+
+# TODO - Show multi-investment-period data
 function Base.show(io::IO, ::MIME"text/plain", sys::SystemParams)
 
     println(io, "SystemParams for ", sys.name)
-    println(io, first(sys.timesteps), " -> ", last(sys.timesteps))
-    println(io, "Peak Load: ", maximum(sys.demand) * powerunits_MW, " MW")
 
-    has_thermal = length(sys.thermaltechs_existing) > 0
-    has_variable = length(sys.variabletechs_existing) > 0
-    has_storage = length(sys.storagetechs_existing) > 0
+    n_invyears = length(sys.times.investment_years)
+    n_dispatchyears = length(sys.times.dispatch_daycount)
+    println(io, n_invyears, " investment years each with ",
+            n_dispatchyears, " dispatch years")
 
-    has_thermal || has_variable || has_storage || println(io, "\t(No resources)")
+    for (i, year) in enumerate(sys.times.investment_years)
 
-    for thermaltech in sys.thermaltechs_existing
-        println(io, "\t", thermaltech.name, ":")
-        for site in thermaltech.sites
-            println(io, "\t\t", site.name, ": ",
-                    site.units, " x ", site.unit_size * powerunits_MW, " MW")
+        peak_load = maximum(sys.demand[:,:,i]) * powerunits_MW
+        println(io, "\n", year, " Peak Load: ", peak_load, " MW")
+
+        has_thermal = length(sys.thermaltechs_existing) > 0
+        has_variable = length(sys.variabletechs_existing) > 0
+        has_storage = length(sys.storagetechs_existing) > 0
+
+        has_thermal || has_variable || has_storage || println(io, "\t(No resources)")
+
+        for thermaltech in sys.thermaltechs_existing
+            println(io, "\t", thermaltech.name, ":")
+            for site in thermaltech.sites
+                println(io, "\t\t", site.name, ": ",
+                        site.units[i], " x ", thermaltech.unit_size * powerunits_MW, " MW")
+            end
         end
-    end
 
-    for variabletech in sys.variabletechs_existing
-        capacity = nameplatecapacity(variabletech)
-        iszero(capacity) && continue
-        println(io, "\t", variabletech.name, ": ", capacity * powerunits_MW, " MW")
-    end
+        for variabletech in sys.variabletechs_existing
+            capacity = nameplatecapacity(variabletech, i)
+            iszero(capacity) && continue
+            println(io, "\t", variabletech.name, ": ", capacity * powerunits_MW, " MW")
+        end
 
-    for storagetech in sys.storagetechs_existing
-        power, energy = maxpower(storagetech), maxenergy(storagetech)
-        iszero(power) && continue
-        println(io, "\t", storagetech.name, ": ",
-                power * powerunits_MW, " MW (", energy / power, " h)")
+        for storagetech in sys.storagetechs_existing
+            power, energy = maxpower(storagetech, i), maxenergy(storagetech, i)
+            iszero(power) && continue
+            println(io, "\t", storagetech.name, ": ",
+                    power * powerunits_MW, " MW (", energy / power, " h)")
+        end
+
     end
 
 end

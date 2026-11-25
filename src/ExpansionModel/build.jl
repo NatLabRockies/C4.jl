@@ -10,7 +10,7 @@ function warmstart_builds!(
     return
 end
 
-struct SystemExpansion <: System
+struct SystemExpansion <: DispatchableSystem
 
     params::SystemParams
 
@@ -20,13 +20,13 @@ struct SystemExpansion <: System
 
     function SystemExpansion(m::JuMP.Model, systemparams::SystemParams)
 
-        thermaltechs = [ThermalExpansion(m, techparams)
+        thermaltechs = [ThermalExpansion(m, techparams, systemparams.times)
                         for techparams in systemparams.thermaltechs_candidate]
 
-        variabletechs = [VariableExpansion(m, techparams)
+        variabletechs = [VariableExpansion(m, techparams, systemparams.times)
                         for techparams in systemparams.variabletechs_candidate]
 
-        storagetechs = [StorageExpansion(m, techparams)
+        storagetechs = [StorageExpansion(m, techparams, systemparams.times)
                         for techparams in systemparams.storagetechs_candidate]
 
         new(systemparams, thermaltechs, variabletechs, storagetechs)
@@ -36,12 +36,19 @@ struct SystemExpansion <: System
 end
 
 name(system::SystemExpansion) = system.params.name
-demand(system::SystemExpansion, t::Int) = demand(system.params, t)
 
-cost(build::SystemExpansion) =
-    sum(cost(thermaltech) for thermaltech in build.thermaltechs; init=0) +
-    sum(cost(variabletech) for variabletech in build.variabletechs; init=0) +
-    sum(cost(storagetech) for storagetech in build.storagetechs; init=0)
+demand(system::SystemExpansion, i::Int, d::Int, h::Int) =
+    demand(system.params, i, d, h)
+
+cost_capex(build::SystemExpansion, i::Int, wacc::Float64) =
+    sum(cost_capex(thermaltech, i, wacc) for thermaltech in build.thermaltechs; init=0) +
+    sum(cost_capex(variabletech, i, wacc) for variabletech in build.variabletechs; init=0) +
+    sum(cost_capex(storagetech, i, wacc) for storagetech in build.storagetechs; init=0)
+
+cost_fom(build::SystemExpansion, i::Int) =
+    sum(cost_fom(thermaltech, i) for thermaltech in build.thermaltechs; init=0) +
+    sum(cost_fom(variabletech, i) for variabletech in build.variabletechs; init=0) +
+    sum(cost_fom(storagetech, i) for storagetech in build.storagetechs; init=0)
 
 thermaltechs(system::SystemExpansion) =
     [system.thermaltechs; system.params.thermaltechs_existing]

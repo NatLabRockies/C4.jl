@@ -14,7 +14,7 @@ function store(
     store(con, pcm.system)
     store_iteration(con, iter)
     store_iteration_step(con, iter, "dispatch", timings)
-    store(con, iter, pcm.dispatch)
+    store(con, iter, pcm.invyear, pcm.dispatch, pcm.system.times)
 
 end
 
@@ -39,123 +39,164 @@ function DuckDB.close(appender::DispatchAppender)
     return
 end
 
-function store(con::DBInterface.Connection, iter::Int, seq::DispatchSequence)
+function store(con::DBInterface.Connection, iter::Int, i::Int, seq::DispatchSequence,
+               sys_times::TimeIndices) # TODO: More elegant way of passing this in?
 
     DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS periods (
         iteration INTEGER REFERENCES iterations(id),
+        year INTEGER REFERENCES investment_years (year),
         period TEXT,
+        dispyear INTEGER,
+        dayofyear INTEGER,
         reps INTEGER,
-        t_start INTEGER,
-        t_end INTEGER,
-        PRIMARY KEY (iteration, period)
+        PRIMARY KEY (iteration, year, period)
     )")
 
     DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS demands (
         iteration INTEGER,
+        year INTEGER,
         period TEXT,
         timestep INTEGER,
         load DOUBLE,
-        FOREIGN KEY (iteration, period) REFERENCES periods (iteration, period),
-        PRIMARY KEY (iteration, period, timestep)
+        FOREIGN KEY (iteration, year, period)
+            REFERENCES periods (iteration, year, period),
+        PRIMARY KEY (iteration, year, period, timestep)
     )")
 
     DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS dispatches (
         iteration INTEGER,
+        year INTEGER,
         period TEXT,
         timestep INTEGER,
         tech TEXT,
         dispatch DOUBLE,
-        FOREIGN KEY (iteration, period) REFERENCES periods (iteration, period),
+        startups INTEGER,
+        FOREIGN KEY (iteration, year, period)
+            REFERENCES periods (iteration, year, period),
         FOREIGN KEY (tech) REFERENCES techs (tech),
-        PRIMARY KEY (iteration, period, timestep, tech)
+        PRIMARY KEY (iteration, year, period, timestep, tech)
     )")
 
     appender = DispatchAppender(con)
 
-    store(appender, iter, seq.time)
-    foreach(dispatch -> store(appender, iter, dispatch), seq.dispatches)
+    store(appender, iter, i, seq.time, sys_times)
+    foreach(dispatch -> store(appender, iter, i, dispatch, sys_times), seq.dispatches)
 
     DuckDB.close(appender)
 
     DBInterface.execute(con, "CREATE VIEW IF NOT EXISTS summary_generation AS
-        SELECT iteration, period, tech, sum(dispatch) AS generation
-        FROM dispatches GROUP BY iteration, period, tech
+        SELECT iteration, year, period, tech, sum(dispatch) AS generation
+        FROM dispatches GROUP BY iteration, year, period, tech
+    ")
+
+    DBInterface.execute(con, "CREATE VIEW IF NOT EXISTS summary_generation_abs AS
+        SELECT iteration, year, period, tech, sum(abs(dispatch)) AS generation
+        FROM dispatches GROUP BY iteration, year, period, tech
     ")
 
     DBInterface.execute(con, "CREATE VIEW IF NOT EXISTS summary_generation_scaled AS
-        SELECT iteration, period, tech, generation*reps AS generation
-        FROM summary_generation JOIN periods USING (iteration, period);
+        SELECT iteration, year, period, tech, generation*reps AS generation
+        FROM summary_generation JOIN periods USING (iteration, year, period);
+    ")
+
+    DBInterface.execute(con, "CREATE VIEW IF NOT EXISTS summary_generation_scaled_abs AS
+        SELECT iteration, year, period, tech, generation*reps AS generation
+        FROM summary_generation_abs JOIN periods USING (iteration, year, period);
     ")
 
     DBInterface.execute(con, "CREATE VIEW IF NOT EXISTS summary_opex AS
-        SELECT iteration, period, tech, cost_generation * generation AS opex
-        FROM summary_generation_scaled JOIN techs USING (tech);
+        SELECT iteration, year, period, tech, cost_generation * generation AS opex
+        FROM summary_generation_scaled_abs
+        JOIN techs USING (tech)
+        JOIN tech_costs using (year, tech);
     ")
 
 end
 
-function store(appender::DispatchAppender, iter::Int, time::TimeProxyAssignment)
-    reps = zeros(Int, length(time.periods))
-    foreach(p_idx -> reps[p_idx] += 1, time.days)
-    foreach((p, n) -> store(appender, iter, p, n), time.periods, reps)
+function store(appender::DispatchAppender, iter::Int, i::Int,
+               time::DispatchProxyMappings, times::TimeIndices)
+
+    reps = zeros(Int, length(time.days))
+    for mapping in time.mappings
+        foreach(p_idx -> reps[p_idx] += 1, mapping.mapping)
+    end
+    foreach((p, n) -> store(appender, iter, i, p, n, times), time.days, reps)
+
 end
 
-function store(appender::DispatchAppender, iter::Int, period::TimePeriod, reps::Int)
+function store(appender::DispatchAppender, iter::Int, i::Int,
+               period::DispatchDay, reps::Int, times::TimeIndices)
 
     DuckDB.append(appender.periods, iter)
+    DuckDB.append(appender.periods, times.investment_years[i])
     DuckDB.append(appender.periods, period.name)
+    DuckDB.append(appender.periods, period.dispatchyear_idx)
+    DuckDB.append(appender.periods, period.dispatchdayofyear_idx)
     DuckDB.append(appender.periods, reps)
-    DuckDB.append(appender.periods, first(period.timesteps))
-    DuckDB.append(appender.periods, last(period.timesteps))
     DuckDB.end_row(appender.periods)
 
 end
 
-function store(appender::DispatchAppender, iter::Int, system::SystemDispatch)
+function store(appender::DispatchAppender, iter::Int, i::Int,
+               dispatch::SystemDispatch, times::TimeIndices)
 
-    for (i, t) in enumerate(system.period.timesteps)
+    invyear = times.investment_years[i]
+    d = dispatch.period.dispatchday_idx
+
+    for h in 1:N_HOURS_IN_DAY
 
         DuckDB.append(appender.demands, iter)
-        DuckDB.append(appender.demands, system.period.name)
-        DuckDB.append(appender.demands, i)
-        DuckDB.append(appender.demands, demand(system, t) * powerunits_MW)
+        DuckDB.append(appender.demands, invyear)
+        DuckDB.append(appender.demands, dispatch.period.name)
+        DuckDB.append(appender.demands, h)
+        DuckDB.append(appender.demands, demand(dispatch.system, i, d, h) * powerunits_MW)
         DuckDB.end_row(appender.demands)
 
-        for gen in system.thermaltechs
+        for gen in dispatch.thermaltechs
 
-            dispatch = value(gen.dispatch[i]) * powerunits_MW
+            dispatch_val = value(gen.dispatch[h]) * powerunits_MW
+
+            startups = length(gen.units_startup) > 0 ?
+                round(Int, value(gen.units_startup[h])) :
+                nothing
 
             DuckDB.append(appender.dispatches, iter)
-            DuckDB.append(appender.dispatches, system.period.name)
-            DuckDB.append(appender.dispatches, i)
+            DuckDB.append(appender.dispatches, invyear)
+            DuckDB.append(appender.dispatches, dispatch.period.name)
+            DuckDB.append(appender.dispatches, h)
             DuckDB.append(appender.dispatches, name(gen))
-            DuckDB.append(appender.dispatches, dispatch)
+            DuckDB.append(appender.dispatches, dispatch_val)
+            DuckDB.append(appender.dispatches, startups)
             DuckDB.end_row(appender.dispatches)
 
         end
 
-        for gen in system.variabletechs
+        for gen in dispatch.variabletechs
 
-            dispatch = value(gen.dispatch[i]) * powerunits_MW
+            dispatch_val = value(gen.dispatch[h]) * powerunits_MW
 
             DuckDB.append(appender.dispatches, iter)
-            DuckDB.append(appender.dispatches, system.period.name)
-            DuckDB.append(appender.dispatches, i)
+            DuckDB.append(appender.dispatches, invyear)
+            DuckDB.append(appender.dispatches, dispatch.period.name)
+            DuckDB.append(appender.dispatches, h)
             DuckDB.append(appender.dispatches, name(gen))
-            DuckDB.append(appender.dispatches, dispatch)
+            DuckDB.append(appender.dispatches, dispatch_val)
+            DuckDB.append(appender.dispatches, nothing)
             DuckDB.end_row(appender.dispatches)
 
         end
 
-        for stor in system.storagetechs
+        for stor in dispatch.storagetechs
 
-            dispatch = value(stor.dispatch[i]) * powerunits_MW
+            dispatch_val = value(stor.dispatch[h]) * powerunits_MW
 
             DuckDB.append(appender.dispatches, iter)
-            DuckDB.append(appender.dispatches, system.period.name)
-            DuckDB.append(appender.dispatches, i)
+            DuckDB.append(appender.dispatches, invyear)
+            DuckDB.append(appender.dispatches, dispatch.period.name)
+            DuckDB.append(appender.dispatches, h)
             DuckDB.append(appender.dispatches, name(stor))
-            DuckDB.append(appender.dispatches, dispatch)
+            DuckDB.append(appender.dispatches, dispatch_val)
+            DuckDB.append(appender.dispatches, nothing)
             DuckDB.end_row(appender.dispatches)
 
         end

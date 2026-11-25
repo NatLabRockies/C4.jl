@@ -19,7 +19,6 @@ struct AdequacyParams
     generators_lambda::Matrix{Float64} # n_timesteps x n_generators
     generators_mu::Matrix{Float64} # n_timesteps x n_generators
 
-    # Note: Provided storages MUST be pre-sorted by round-trip efficiency
     storages::Vector{StorageParams} # n_storages
 
     function AdequacyParams(
@@ -48,10 +47,28 @@ struct AdequacyParams
 
 end
 
-function load_generators(sys::SystemParams)
+function AdequacyParams(sys::SystemParams, dayrange::UnitRange{Int}, invyear::Int)
 
-    n_timesteps = length(sys.timesteps)
-    n_gens, has_variable = count_gens(sys)
+    demand = vec(sys.demand[:, dayrange, invyear]) .* powerunits_MW
+
+    generators_capacity, generators_lambda, generators_mu =
+        load_generators(sys, dayrange, invyear)
+
+    storages = load_storages(sys, invyear)
+
+    return AdequacyParams(
+        demand,
+        generators_capacity, generators_lambda, generators_mu,
+        storages)
+
+end
+
+# TODO: Convert to generating AdequacyProblem from a generic DispatchableSystem
+#       (not just SystemParams - allows direct SystemExpansion conversion as well)
+function load_generators(sys::SystemParams, dayrange::UnitRange{Int}, i::Int)
+
+    n_timesteps = length(dayrange) * N_HOURS_IN_DAY
+    n_gens, has_variable = count_gens(sys, i)
 
     generators_capacity = Matrix{Float64}(undef, n_gens, n_timesteps)
     generators_lambda = Matrix{Float64}(undef, n_timesteps, n_gens)
@@ -60,13 +77,13 @@ function load_generators(sys::SystemParams)
     g_last = 0
 
     for tech in sys.thermaltechs_existing
+        tech_ratedcap = vec(tech.rating[:, dayrange, i]) .* tech.unit_size .* powerunits_MW
         for site in tech.sites
-            for _ in 1:site.units
+            for _ in 1:site.units[i]
                 g_last += 1
-                generators_capacity[g_last, :] .=
-                    site.rating .* site.unit_size .* powerunits_MW
-                generators_lambda[:, g_last] .= site.λ
-                generators_mu[:, g_last] .= site.μ
+                generators_capacity[g_last, :] .= tech_ratedcap
+                generators_lambda[:, g_last] .= vec(site.λ[:, dayrange, i])
+                generators_mu[:, g_last] .= vec(site.μ[:, dayrange, i])
             end
         end
     end
@@ -77,7 +94,8 @@ function load_generators(sys::SystemParams)
 
         for tech in sys.variabletechs_existing
             for site in tech.sites
-                variable_capacity .+= site.capacity .* powerunits_MW .* site.availability
+                variable_capacity .+= site.capacity[i] .* powerunits_MW .*
+                        vec(site.availability[:, dayrange, i])
             end
         end
 
@@ -97,13 +115,13 @@ Counts the number of statistically-independent generators in the system.
 Each unit of a thermal tech counts as a new generator, while
 VRE across all techs and sites within a region is pooled.
 """
-function count_gens(sys::SystemParams)
+function count_gens(sys::SystemParams, i::Int)
 
     n_gens = 0
 
     for tech in sys.thermaltechs_existing
         for site in tech.sites
-            n_gens += site.units
+            n_gens += site.units[i]
         end
     end
 
@@ -115,7 +133,7 @@ function count_gens(sys::SystemParams)
 
 end
 
-function load_storages(sys::SystemParams)
+function load_storages(sys::SystemParams, i::Int)
 
     n_storages = length(sys.storagetechs_existing)
 
@@ -129,7 +147,7 @@ function load_storages(sys::SystemParams)
 
         storages[s] = StorageParams(
             oneway_eff, oneway_eff,
-            maxpower(stor) * powerunits_MW, maxenergy(stor) * powerunits_MW)
+            maxpower(stor, i) * powerunits_MW, maxenergy(stor, i) * powerunits_MW)
 
     end
 

@@ -1,23 +1,28 @@
 module ExpansionModel
 
 import JuMP
-import JuMP: @variable, @constraint, @expression, @objective, value
+import JuMP: @variable, @constraint, @expression, @objective,
+             value, set_upper_bound, constraint_object
 
 import  ..JuMP_GreaterThanConstraintRef, ..JuMP_LessThanConstraintRef,
         ..JuMP_ExpressionRef,
-        ..Site, ..VariableSite,
-        ..ThermalTechnology, ..VariableTechnology, ..StorageTechnology,
-        ..System, ..varnames!,
+        ..DispatchableSite, ..DispatchableVariableSite,
+        ..DispatchableThermalTech, ..DispatchableVariableTech, ..DispatchableStorageTech,
+        ..DispatchableSystem, ..varnames!,
         ..nameplatecapacity, ..availablecapacity, ..availability, ..maxpower, ..maxenergy,
         ..roundtrip_efficiency, ..operating_cost,
         ..name, ..variabletechs, ..storagetechs, ..thermaltechs,
-        ..sites, ..cost, ..cost_generation,
-        ..demand, ..solve!
+        ..sites, ..cost, ..cost_fom, ..co2,
+        ..cost_generation, ..cost_startup, ..co2_generation, ..co2_startup,
+        ..max_unit_ramp, ..num_units, ..unit_size, ..min_gen,
+        ..min_uptime, ..min_downtime,
+        ..demand, ..solve!, ..N_HOURS_IN_DAY, ..co2_offset_cost
 
 import ..Data: ThermalExistingParams, ThermalCandidateParams,
                VariableExistingParams, VariableExistingSiteParams,
                VariableCandidateParams, VariableCandidateSiteParams,
-               StorageExistingParams, StorageCandidateParams, SystemParams
+               StorageExistingParams, StorageCandidateParams, SystemParams,
+               cost_capex, cost_capex_power, cost_capex_energy
 
 using ..Data
 using ..AdequacyModel
@@ -32,7 +37,8 @@ include("build.jl")
 include("riskestimates.jl")
 
 export ExpansionProblem, EUECuttingPlaneParams, warmstart_builds!, solve!,
-       capex, opex, cost, lcoe, nullestimator
+       capex, opex, cost, lcoe, co2_offset_cost, emissions_intensity,
+       nullestimator, neues_internal
 
 mutable struct ExpansionProblem
 
@@ -42,36 +48,74 @@ mutable struct ExpansionProblem
 
     builds::SystemExpansion
 
-    economicdispatch::DispatchSequence{SystemExpansion}
+    # Store one DispatchSequence per investment year
+    dispatches::Vector{DispatchSequence{SystemExpansion}} # n_investment_years
 
-    reliabilityconstraints::ReliabilityConstraints
+    reliabilityconstraints::Vector{ReliabilityConstraints}
 
     function ExpansionProblem(
         system::SystemParams,
-        chronology::TimeProxyAssignment,
-        riskparams::Vector{EUECuttingPlaneParams},
-        eue_max::Float64, # in powerunits_MWh
-        optimizer)
+        chronologies::Vector{DispatchProxyMappings},
+        riskparams::Vector{Vector{EUECuttingPlaneParams}},
+        eue_max::Vector{Float64}, # annualized powerunits_MWh
+        optimizer;
+        co2_intensity_max::Vector{Float64}=Float64[], # kg/MWh
+        co2_offset_price::Float64=NaN, # $/tonne CO2
+        cem_voll::Float64=NaN, # $/MWh, NaN = hard power balance (no slack)
+        unit_commitment::Bool=true,
+        wacc::Float64=0.,
+        npv_year::Int=Int(first(system.times.investment_years))
+    )
 
-        n_timesteps = length(system.timesteps)
+       n_years_investment = n_investment_years(system.times)
+       length(chronologies) == n_years_investment ||
+            error("Nummber of time period dispatch proxy assignments does not match " *
+                  "number of system investment years")
 
-        timestepcount(chronology) == n_timesteps ||
-            error("Time period assignment is incompatible with system timesteps")
+       length(eue_max) == n_years_investment ||
+            error("Nummber of EUE caps provided does not match " *
+                  "number of system investment years")
+
+       iszero(length(co2_intensity_max)) ||
+       length(co2_intensity_max) == n_years_investment ||
+            error("Nummber of emissions intensity caps provided does not match " *
+                  "number of system investment years")
+
+        n_hours_full = n_dispatch_hours(system.times)
+        all(c -> sum(n_represented_hours(c)) == n_hours_full, chronologies) ||
+            error("A time period dispatch proxy assignment is incompatible " *
+                  "with the number of system dispatch timesteps")
+
+        if iszero(length(co2_intensity_max))
+            co2_intensity_max = fill(NaN, n_years_investment)
+        end
 
         m = JuMP.direct_model(optimizer)
 
         builds = SystemExpansion(m, system)
 
-        economicdispatch = DispatchSequence(m, builds, chronology)
+        dispatches = [
+            DispatchSequence(m, builds, i, chronology,
+                             voll=cem_voll,
+                             # convert from kg/MWh to tonnes/powerunits_MWh
+                             co2_intensity_max=co2_intensity_max[i] * powerunits_MW * 1e-3,
+                             co2_offset_price=co2_offset_price,
+                             unit_commitment=unit_commitment)
+            for (i, chronology) in enumerate(chronologies)]
 
-        reliabilityconstraints = ReliabilityConstraints(
-            m, builds, riskparams, eue_max)
+        reliabilityconstraints = [
+            ReliabilityConstraints(m, builds, i, riskparams[i], eue_max[i])
+            for i in eachindex(chronologies)]
 
-        opex_scalar = 8766 / n_timesteps
+        @objective(m, Min,
+            npv_capex(builds, system.times, wacc=wacc, npv_year=npv_year) +
+            npv_yearly_recurring(annualized_cost, dispatches, system.times,
+                                 discount_rate=wacc, npv_year=npv_year) +
+            npv_yearly_recurring(cost_fom, builds, system.times,
+                                 discount_rate=wacc, npv_year=npv_year)
+            )
 
-        @objective(m, Min, cost(builds) + opex_scalar * cost(economicdispatch))
-
-        return new(m, system, builds, economicdispatch, reliabilityconstraints)
+        return new(m, system, builds, dispatches, reliabilityconstraints)
 
     end
 
@@ -83,26 +127,19 @@ function SystemParams(prob::ExpansionProblem)
     build = prob.builds
 
     thermal_existing = vcat(
-            [ThermalExistingParams(tech)
-             for tech in build.thermaltechs
-             if value(nameplatecapacity(tech)) > 0],
+            ThermalExistingParams.(build.thermaltechs),
             params.thermaltechs_existing)
 
     variable_existing = vcat(
-            [VariableExistingParams(tech)
-             for tech in build.variabletechs
-             if value(nameplatecapacity(tech)) > 0],
+            VariableExistingParams.(build.variabletechs),
             params.variabletechs_existing)
 
-    # We leave in all storage resources (whether built or not)
-    # in order to simplify extracting marginal EUE reductions from
-    # PRAS results later
     storage_existing = vcat(
-            [StorageExistingParams(tech) for tech in build.storagetechs],
+            StorageExistingParams.(build.storagetechs),
             params.storagetechs_existing)
 
     return SystemParams(
-        params.name, params.timesteps, params.demand,
+        params.name, params.times, params.demand, params.fuels,
         thermal_existing,
         ThermalCandidateParams.(build.thermaltechs),
         variable_existing,
@@ -118,30 +155,64 @@ function solve!(prob::ExpansionProblem)
 
     JuMP.optimize!(prob.model)
 
-    JuMP.termination_status(prob.model) == JuMP.OPTIMAL ||
-        @error "Problem did not solve to optimality"
+    status = JuMP.termination_status(prob.model)
+    status == JuMP.OPTIMAL ||
+        error("CEM did not solve to optimality (status: $status). " *
+              "Primal status: $(JuMP.primal_status(prob.model)), " *
+              "Dual status: $(JuMP.dual_status(prob.model))")
 
 end
 
-# Capex is annualized, so scale opex to approximate an annual cost
-opex(prob::ExpansionProblem) =
-    8766 / length(prob.system.timesteps) * cost(prob.economicdispatch)
+# Note that opex includes FO&M and any carbon offset costs
+opex(prob::ExpansionProblem; discount_rate::Float64=0., npv_year::Int=0) =
+    npv_yearly_recurring(annualized_cost, prob.dispatches, prob.system.times,
+                         discount_rate=discount_rate, npv_year=npv_year) +
+    npv_yearly_recurring(cost_fom, prob.builds, prob.system.times,
+                         discount_rate=discount_rate, npv_year=npv_year)
 
-capex(prob::ExpansionProblem) = cost(prob.builds)
+capex(prob::ExpansionProblem; wacc::Float64=0., npv_year::Int=0) =
+    npv_capex(prob.builds, prob.system.times, wacc=wacc, npv_year=npv_year)
+
+co2_offset_cost(
+    prob::ExpansionProblem; discount_rate::Float64=0., npv_year::Int=0) =
+    npv_yearly_recurring(annualized_co2_offset_cost, prob.dispatches,
+                        prob.system.times,
+                        discount_rate=discount_rate, npv_year=npv_year)
+
 cost(prob::ExpansionProblem) = capex(prob) + opex(prob)
+
+"""
+Cumulative annualized CO2 emissions in tonnes
+"""
+co2(prob::ExpansionProblem) =
+        npv_yearly_recurring(annualized_co2, prob.dispatches, prob.system.times)
 
 function lcoe(prob::ExpansionProblem)
 
-    # Scale demand to an approximate annual value to compare to annualized costs
-    demand_scaler = 8766 / length(prob.system.timesteps)
-
-    # Note: total demand here is the full-chronology demand,
-    #       not necessarily what economic dispatch sees
-    demand = total_demand(prob.system) * powerunits_MW * demand_scaler
+    demand = npv_yearly_recurring(annualized_demand, prob.dispatches, prob.system.times) *
+                    powerunits_MW
 
     return cost(prob) / demand
 
 end
+
+# TODO: Report by investment year instead / as well?
+"""
+System emissions intensity in kg/MWh (g/kWh)
+"""
+function emissions_intensity(prob::ExpansionProblem)
+
+    demand = npv_yearly_recurring(annualized_demand, prob.dispatches, prob.system.times) *
+                    powerunits_MW
+
+    # Convert CO2 from tonnes to kg
+    return co2(prob) * 1e3 / demand
+
+end
+
+neues_internal(prob::ExpansionProblem) = [
+    eue_internal(rc) / avg_annual_energy(prob.system, i) * 1e6
+    for (i, rc) in enumerate(prob.reliabilityconstraints)]
 
 function warmstart_builds!(prob::ExpansionProblem, prev_prob::ExpansionProblem)
     warmstart_builds!.(prob.builds.thermaltechs, prev_prob.builds.thermaltechs)

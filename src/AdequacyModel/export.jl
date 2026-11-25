@@ -39,49 +39,71 @@ end
 function store(con::DBInterface.Connection, iter::Int, result::AdequacyResult)
 
     DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS adequacies (
-        iteration INTEGER PRIMARY KEY REFERENCES iterations(id),
-        demand DOUBLE,
-        eue DOUBLE,
-        eue_std DOUBLE,
-        lole DOUBLE,
-        lole_std DOUBLE
-    )")
-
-    DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS timestep_adequacies (
-        iteration INTEGER REFERENCES iterations(id),
-        timestep TIMESTAMP,
+        iteration INTEGER REFERENCES iterations (id),
+        year INTEGER REFERENCES investment_years (year),
         demand DOUBLE,
         eue DOUBLE,
         eue_std DOUBLE,
         lole DOUBLE,
         lole_std DOUBLE,
-        PRIMARY KEY (iteration, timestep)
+        PRIMARY KEY (iteration, year)
+    )")
+
+    DBInterface.execute(con, "CREATE TABLE IF NOT EXISTS timestep_adequacies (
+        iteration INTEGER REFERENCES iterations (id),
+        year INTEGER REFERENCES investment_years (year),
+        dispyear INTEGER,
+        dayofyear INTEGER,
+        hourofday INTEGER,
+        demand DOUBLE,
+        eue DOUBLE,
+        eue_std DOUBLE,
+        lolp DOUBLE,
+        lolp_std DOUBLE,
+        PRIMARY KEY (iteration, year, dispyear, dayofyear, hourofday)
     )")
 
     appender = AdequacyAppender(con)
+    for (i, invyear) in enumerate(result.times.investment_years)
 
-    demand = sum(result.demand)
-    eue = sum(result.eues)
-    lole = sum(result.lolps)
+        demand = avg_annual_energy(result, i)
+        eue, eue_stderr = eue_estimate(result, i)
+        lole, lole_stderr = lole_estimate(result, i)
 
-    DuckDB.append(appender.adequacies, iter)
-    DuckDB.append(appender.adequacies, demand)
-    DuckDB.append(appender.adequacies, eue)
-    DuckDB.append(appender.adequacies, nothing)
-    DuckDB.append(appender.adequacies, lole)
-    DuckDB.append(appender.adequacies, nothing)
-    DuckDB.end_row(appender.adequacies)
+        DuckDB.append(appender.adequacies, iter)
+        DuckDB.append(appender.adequacies, invyear)
+        DuckDB.append(appender.adequacies, demand)
+        DuckDB.append(appender.adequacies, eue)
+        DuckDB.append(appender.adequacies, eue_stderr)
+        DuckDB.append(appender.adequacies, lole)
+        DuckDB.append(appender.adequacies, lole_stderr)
+        DuckDB.end_row(appender.adequacies)
 
-    for (t, timestamp) in enumerate(result.timestamps)
+        for (d, (year, dayofyear)) in enumerate(days(result.times))
+            for hourofday in 1:N_HOURS_IN_DAY
 
-        DuckDB.append(appender.timestep_adequacies, iter)
-        DuckDB.append(appender.timestep_adequacies, DateTime(timestamp))
-        DuckDB.append(appender.timestep_adequacies, result.demand[t])
-        DuckDB.append(appender.timestep_adequacies, result.eues[t])
-        DuckDB.append(appender.timestep_adequacies, nothing)
-        DuckDB.append(appender.timestep_adequacies, result.lolps[t])
-        DuckDB.append(appender.timestep_adequacies, nothing)
-        DuckDB.end_row(appender.timestep_adequacies)
+                demand = result.demand[hourofday, d, i]
+
+                eue = result.eues[hourofday, d, i]
+                eue_stderr = result.eues_stderr[hourofday, d, i]
+
+                lolp = result.lolps[hourofday, d, i]
+                lolp_stderr = result.lolps_stderr[hourofday, d, i]
+
+                DuckDB.append(appender.timestep_adequacies, iter)
+                DuckDB.append(appender.timestep_adequacies, invyear)
+                DuckDB.append(appender.timestep_adequacies, year)
+                DuckDB.append(appender.timestep_adequacies, dayofyear)
+                DuckDB.append(appender.timestep_adequacies, hourofday)
+                DuckDB.append(appender.timestep_adequacies, demand)
+                DuckDB.append(appender.timestep_adequacies, eue)
+                DuckDB.append(appender.timestep_adequacies, eue_stderr)
+                DuckDB.append(appender.timestep_adequacies, lolp)
+                DuckDB.append(appender.timestep_adequacies, lolp_stderr)
+                DuckDB.end_row(appender.timestep_adequacies)
+
+            end
+        end
 
     end
 
