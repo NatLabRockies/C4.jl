@@ -14,7 +14,7 @@ import  ..JuMP_GreaterThanConstraintRef, ..JuMP_LessThanConstraintRef,
         ..name, ..variabletechs, ..storagetechs, ..thermaltechs,
         ..sites, ..cost, ..cost_fom, ..co2,
         ..cost_generation, ..cost_startup, ..co2_generation, ..co2_startup,
-        ..max_unit_ramp, ..num_units, ..unit_size, ..min_gen,
+        ..max_unit_ramp, ..num_units, ..unit_size, ..min_gen, ..rating_factor,
         ..min_uptime, ..min_downtime,
         ..demand, ..solve!, ..N_HOURS_IN_DAY, ..co2_offset_cost
 

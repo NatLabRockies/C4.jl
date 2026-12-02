@@ -1,4 +1,4 @@
-function SystemParams(datadir::String; opex_endyears::Int=1, outages_type::String="static")
+function SystemParams(datadir::String; opex_endyears::Int=1)
 
     system = load_system(datadir, opex_endyears)
 
@@ -9,10 +9,10 @@ function SystemParams(datadir::String; opex_endyears::Int=1, outages_type::Strin
 
     existingthermaldir = joinpath(thermaldir, "existing")
     load_existing_thermaltechs!(system, existingthermaldir)
-    load_existing_thermalsites!(system, existingthermaldir, outages_type)
+    load_existing_thermalsites!(system, existingthermaldir)
 
     candidatethermaldir = joinpath(thermaldir, "candidate")
-    load_candidate_thermaltechs!(system, candidatethermaldir, outages_type)
+    load_candidate_thermaltechs!(system, candidatethermaldir)
 
     variabledir = joinpath(datadir, "variable")
 
@@ -157,7 +157,7 @@ function load_existing_thermaltechs!(system::SystemParams, datadir::String)
 
 end
 
-function load_existing_thermalsites!(system::SystemParams, datadir::String, outages_type::String)
+function load_existing_thermalsites!(system::SystemParams, datadir::String)
 
     sitespath = joinpath(datadir, "sites.csv")
     sites = readdlm(sitespath, ',')
@@ -185,20 +185,15 @@ function load_existing_thermalsites!(system::SystemParams, datadir::String, outa
     load_investment_timeseries!(system, ThermalExistingSiteParams,
         joinpath(datadir, "site_units.csv"), :units)
 
-    if outages_type == "time_dep"
-        mttfpath = joinpath(datadir, "time_dep_site_mttf.csv")
-        mttrpath = joinpath(datadir, "time_dep_site_mttr.csv")
-    else
-        mttfpath = joinpath(datadir, "site_mttf.csv")
-        mttrpath = joinpath(datadir, "site_mttr.csv")
-    end
+    load_dispatch_timeseries!(system, ThermalExistingSiteParams,
+        joinpath(datadir, "site_mttf.csv"), :λ, mttf -> 1/mttf)
 
-    load_sites_timeseries!(system, ThermalExistingParams, mttfpath, :λ, mttf -> 1/mttf)
-    load_sites_timeseries!(system, ThermalExistingParams, mttrpath, :μ, mttr -> 1/mttr)
+    load_dispatch_timeseries!(system, ThermalExistingSiteParams,
+        joinpath(datadir, "site_mttr.csv"), :μ, mttr -> 1/mttr)
 
 end
 
-function load_candidate_thermaltechs!(system::SystemParams, datadir::String, outages_type::String)
+function load_candidate_thermaltechs!(system::SystemParams, datadir::String)
 
     techspath = joinpath(datadir, "techs.csv")
     techs = readdlm(techspath, ',')
@@ -255,13 +250,6 @@ function load_candidate_thermaltechs!(system::SystemParams, datadir::String, out
     load_investment_timeseries!(system, ThermalCandidateParams,
         joinpath(datadir, "tech_cost_vom.csv"), :cost_vom, x -> x * powerunits_MW)
 
-    if outages_type == "time_dep"
-        mttfpath = joinpath(datadir, "candidate_time_dep_mttf.csv")
-        mttrpath = joinpath(datadir, "candidate_time_dep_mttr.csv")
-    else
-        mttfpath = joinpath(datadir, "candidate_mttf.csv")
-        mttrpath = joinpath(datadir, "candidate_mttr.csv")
-    end
     load_investment_timeseries!(system, ThermalCandidateParams,
         joinpath(datadir, "tech_cost_fom.csv"), :cost_fom, x -> x * powerunits_MW)
 
@@ -275,10 +263,10 @@ function load_candidate_thermaltechs!(system::SystemParams, datadir::String, out
         joinpath(datadir, "tech_rating.csv"), :rating, x -> x < 0.01 ? 0. : x)
 
     load_dispatch_timeseries!(system, ThermalCandidateParams,
-        mttfpath, :λ, mttf -> 1/mttf)
+        joinpath(datadir, "tech_mttf.csv"), :λ, mttf -> 1/mttf)
 
     load_dispatch_timeseries!(system, ThermalCandidateParams,
-        mttrpath, :μ, mttr -> 1/mttr)
+        joinpath(datadir, "tech_mttr.csv"), :μ, mttr -> 1/mttr)
 
 end
 
@@ -618,7 +606,7 @@ function load_timeseries!(
     shaper::Function, transformer::Function=identity
 ) where T <: EntityParams
 
-    colnames = data[1, startcol:end]
+    colnames = string.(data[1, startcol:end]) # readdlm parses numeric names (e.g. site IDs) as Int
     validcols = entitynames(system, entitytype)
 
     allunique(colnames) || error("Duplicate $T names in $datapath")

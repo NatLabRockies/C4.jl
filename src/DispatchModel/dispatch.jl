@@ -22,6 +22,11 @@ struct ThermalDispatch{G<:DispatchableThermalTech}
     ) where G <: DispatchableThermalTech
 
         T = N_HOURS_IN_DAY
+        d = period.dispatchday_idx
+
+        # Deterministic (ambient-temperature) derate of each unit, hour by hour:
+        # dispatch is capped at the rated output, unit_size * rating.
+        rating = [rating_factor(tech, invyear, d, t) for t in 1:T]
 
         dispatch = @variable(m, [1:T], lower_bound = 0)
         fullname = join([invyear, name(tech), period.name], ",")
@@ -50,18 +55,25 @@ struct ThermalDispatch{G<:DispatchableThermalTech}
             min_down_time = @constraint(m, [t in 1:T],
                 sum(units_shutdown[tt] for tt in last_n(t, min_downtime(tech), T)) <= num_units(tech, invyear) - units_committed[t])
 
+            # Minimum generation is capped at the rated output, so a unit whose
+            # min_gen is above its derated size can still run (at that size).
+            # Ramp rates are not derated.
+            mingen = [min(min_gen(tech), unit_size(tech) * rating[t]) for t in 1:T]
+
             dispatch_max = @constraint(m, [t in 1:T],
-                dispatch[t] <= unit_size(tech) * units_committed[t])
+                dispatch[t] <= unit_size(tech) * rating[t] * units_committed[t])
 
             dispatch_min = @constraint(m, [t in 1:T],
-                min_gen(tech) * units_committed[t] <= dispatch[t])
+                mingen[t] * units_committed[t] <= dispatch[t])
 
+            # units starting up in t produce at least mingen[t] in t; units shutting
+            # down in t produced at least mingen[t-1] in t-1
             ramp_up_max = @constraint(m, [t in 1:T],
-                dispatch[t] - dispatch[prev_t(t, T)] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - min_gen(tech) * units_shutdown[t] + max(min_gen(tech), max_unit_ramp(tech)) * units_startup[t]
+                dispatch[t] - dispatch[prev_t(t, T)] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - mingen[prev_t(t, T)] * units_shutdown[t] + max(mingen[t], max_unit_ramp(tech)) * units_startup[t]
                 )
 
             ramp_down_max = @constraint(m, [t in 1:T],
-                dispatch[prev_t(t, T)] - dispatch[t] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - min_gen(tech) * units_startup[t] + max(min_gen(tech), max_unit_ramp(tech)) * units_shutdown[t]
+                dispatch[prev_t(t, T)] - dispatch[t] <= max_unit_ramp(tech) * (units_committed[t] - units_startup[t]) - mingen[t] * units_startup[t] + max(mingen[prev_t(t, T)], max_unit_ramp(tech)) * units_shutdown[t]
                 )
 
         else
@@ -70,7 +82,7 @@ struct ThermalDispatch{G<:DispatchableThermalTech}
             #       that shares an abstract ThermalDispatch parent with the
             #       UC case
 
-            # No UC: dispatch-only, bounded by nameplatecapacity.
+            # No UC: dispatch-only, bounded by the rated (derated) nameplate capacity.
             # No commitment vars, no startup/shutdown
             units_committed     = JuMP.VariableRef[]
             units_startup       = JuMP.VariableRef[]
@@ -81,9 +93,8 @@ struct ThermalDispatch{G<:DispatchableThermalTech}
             min_up_time         = JuMP_LessThanConstraintRef[]
             min_down_time       = JuMP_LessThanConstraintRef[]
 
-            # TODO: Change this to rated capacity (incorporate deterministic derates)?
             dispatch_max = @constraint(m, [t in 1:T],
-                dispatch[t] <= nameplatecapacity(tech, invyear))
+                dispatch[t] <= nameplatecapacity(tech, invyear) * rating[t])
 
             dispatch_min  = JuMP_LessThanConstraintRef[]
 

@@ -68,6 +68,11 @@ Returns deterministically-derated (not including potential outages) capacity
 in the `h`-th hour of the `d`-th dispatch day of the `i`-th investment year,
 in terms of `C4.powerunits_MW`.
 
+`rating_factor(tech::DispatchableThermalTech, i::Int, d::Int, h::Int) -> Float64`
+Returns the deterministic (ambient-temperature) derate of one unit in the
+`h`-th hour of the `d`-th dispatch day of the `i`-th investment year,
+as a fraction of `unit_size` (1 = no derate). Caps thermal dispatch.
+
 `expectedcapacity(tech::DispatchableThermalTech, i::Int, d::Int, h::Int)`
 `Returns expected (average) available capacity (accounting for reliability
 statistics) in the `h`-th hour of the `d`-th dispatch day of the
@@ -100,6 +105,7 @@ function max_unit_ramp end
 function num_units end
 function unit_size end
 function min_gen end
+function rating_factor end
 function min_uptime end
 function min_downtime end
 function cost_startup end

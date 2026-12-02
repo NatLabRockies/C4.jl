@@ -47,11 +47,15 @@ tech(::Type{ThermalExistingSiteParams}) = ThermalExistingParams
 nameplatecapacity(tech::ThermalExistingParams, invyear::Int) =
     tech.unit_size * sum(site.units[invyear] for site in tech.sites; init=0)
 
+# rating is a DispatchDataArray: hour x dispatch day x investment year
+rating_factor(tech::ThermalExistingParams, invyear::Int, day::Int, hour::Int) =
+    tech.rating[hour, day, invyear]
+
 ratedcapacity(tech::ThermalExistingParams, invyear::Int, day::Int, hour::Int) =
-    nameplatecapacity(tech, invyear) * tech.rating[invyear, day, hour]
+    nameplatecapacity(tech, invyear) * rating_factor(tech, invyear, day, hour)
 
 expectedcapacity(tech::ThermalExistingParams, invyear::Int, day::Int, hour::Int) =
-    tech.rating[invyear, day, hour] * tech.unit_size * sum(
+    rating_factor(tech, invyear, day, hour) * tech.unit_size * sum(
         site.units[invyear] * availability(site, invyear, day, hour)
         for site in tech.sites; init=0)
 

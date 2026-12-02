@@ -22,11 +22,14 @@ end
 nameplatecapacity(tech::ThermalExpansion, i::Int) =
         sum(tech.units_new[1:i]) * tech.params.unit_size
 
+rating_factor(tech::ThermalExpansion, invyear::Int, day::Int, hour::Int) =
+    tech.params.rating[hour, day, invyear]
+
 ratedcapacity(tech::ThermalExpansion, invyear::Int, day::Int, hour::Int) =
-    nameplatecapacity(tech, invyear) * tech.params.rating[hour, day, invyear]
+    nameplatecapacity(tech, invyear) * rating_factor(tech, invyear, day, hour)
 
 expectedcapacity(tech::ThermalExpansion, invyear::Int, day::Int, hour::Int) =
-    ratedcapacity(tech, invyear) * availability(tech.params, invyear, day, hour)
+    ratedcapacity(tech, invyear, day, hour) * availability(tech.params, invyear, day, hour)
 
 cost_capex(build::ThermalExpansion, invyear::Int, wacc::Float64) =
     build.units_new[invyear] * build.params.unit_size *
