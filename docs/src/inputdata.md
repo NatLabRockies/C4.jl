@@ -1,8 +1,69 @@
 # Input Data Format
 
-C4's data model represents power system resources in three broad classes: _variable_ generating units, _thermal_ generating units, and _storage_ units. Within these classes, it futher differentiates between _candidate_ resources (which require both capital investment and operating data) and _existing_ resources (which only require operating data). Finally, these broad classes are populated by individual _technologies_, each of which can exist at multiple different _sites_. Data are specified in relation to a specific site or technology.
+C4's data model represents power system resources in three broad classes: _variable_ generating units, _thermal_ generating units, and _storage_ units. Within these classes, it futher differentiates between _candidate_ resources (which require both capital investment and operating data) and _existing_ resources (which only require operating data). Finally, these broad classes are populated by individual _technologies_. Certain technologies may be defined at a more granular level by multiple different _sites_. Data are specified in relation to a specific technology or technology-specific site.
 
 Site and technology properties are represented in one of three ways based on their evolution (or not) across time. Some properties are _static_, meaning they don't change across time, and are defined directly in relation to a technology or site. Other properties change across investment periods, but are static across operating periods within that investment period. Finally, some properties change across operating periods (i.e. hourly).
+
+## Static properties
+
+C4 systems are stored on-disk by a hierarchical directory structure of tabular data represented as CSV files. Static properties are defined in the `tech.csv` and `site.csv` files corresponding to _existing_ or _candidate_ _variable_, _thermal_, and _storage_ resources. Each row of these files describes a different tech or site and each column defines a different static parameter. For example, the contents of `/storage/existing/techs.csv` might be:
+
+|       tech         | category | duration | roundtrip_efficiency |
+|:------------------:|:--------:|:--------:|:--------------------:|
+|Lithium Ion Battery | Battery  |    4     |            1.0       |
+
+While the contents of `/storage/existing/sites.csv` might be
+
+|       tech         | site           |
+|:------------------:|:--------------:|
+|Lithium Ion Battery | Battery Site A |
+
+(While existing storage technologies are subdivided by sites, these sites have
+no static properties, so `sites.csv` only serves to define and label the sites,
+not provide any properties associated with them. Other technologies may have site-specific static properties defined in their corresponding files.)
+
+## Properties varying by investment period
+
+Properties that vary across investment periods are defined in separate files, with each row corresponding to a different investment period and each column corresponding to a specific technology or site. For example, if `Battery Site A` defined above will have a 20 MW capacity in 2030 and is already planned to expand to 30 MW in 2050, `/storage/existing/site_capacity.csv` might contain:
+
+|investment_year|Battery Site A|
+|:-------------:|:------------:|
+|    2030       |      20      |
+|    2050       |      30      |
+
+```
+investment_year,Battery Site A
+2030,20
+2050,30
+```
+
+## Properties varying by operating period
+Properties that vary across operating periods are defined similarly, although the rows of these files are indexed jointly on multiple columns: `investment_year`, `dispatch_year`, `day`, and `hour`. For example, `/variable/candidate/site_availability.csv` might contain:
+
+|investment_year|dispatch_year|day  |hour|New Wind|New Solar PV|
+|:-------------:|:-----------:|:---:|:--:|:------:|:----------:|
+|     2030      |      1      | 1   | 1  |   0.5  |     0.0    |
+|     2030      |      1      | 1   | 2  |   0.6  |     0.0    |
+|     2030      |      1      | 1   | 3  |   0.7  |     0.0    |
+|     2030      |      1      | 1   | 4  |   0.8  |     0.0    |
+|     2030      |      1      | 1   | 5  |   0.7  |     0.1    |
+|     2030      |      1      | 1   | 6  |   0.6  |     0.2    |
+|               |             | ... |    |        |            |
+|     2050      |      5      | 365 | 18 |   0.2  |     0.6    |
+|     2050      |      5      | 365 | 19 |   0.3  |     0.3    |
+|     2050      |      5      | 365 | 20 |   0.4  |     0.1    |
+|     2050      |      5      | 365 | 21 |   0.5  |     0.0    |
+|     2050      |      5      | 365 | 22 |   0.6  |     0.0    |
+|     2050      |      5      | 365 | 23 |   0.7  |     0.0    |
+|     2050      |      5      | 365 | 24 |   0.6  |     0.0    |
+
+In this example, there might be 5 years of dispatch data, each spanning 365
+days, for each investment year. The number of dispatch years, and numbers of
+days in a given dispatch year, is expected to match across all investment years.
+
+## Full input data specification
+
+The full set of files required to specify a C4 system, including the static property columns required inside `sites.csv` and `techs.csv` files, are:
 
 ```@raw html
 <div id="datatree">

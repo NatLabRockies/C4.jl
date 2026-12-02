@@ -8,5 +8,5 @@ makedocs(
         "Installation" => "installation.md",
         "Quick Start" => "quickstart.md",
         "Input Data Format" => "inputdata.md",
-        "Model Architecture" => "architecture.md"]
+        "Internal Architecture" => "architecture.md"]
 )
