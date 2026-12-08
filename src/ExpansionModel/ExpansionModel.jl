@@ -40,6 +40,24 @@ export ExpansionProblem, EUECuttingPlaneParams, warmstart_builds!, solve!,
        capex, opex, cost, lcoe, co2_offset_cost, emissions_intensity,
        nullestimator, neues_internal
 
+"""
+[`ExpansionProblem` docstring placeholder]
+
+After an `ExpansionProblem` has been solved, it can be used as the basis for
+creating a new, augmented `SystemParams` instance with resource expansion
+decisions converted into existing resources, and build limits on the remaining
+candidate resources tightened to reflect any residual unused expansion
+potential. This enables easily running an adequacy or economic dispatch check
+on the results of a previous capacity expansion, or performing multi-step
+capacity expansions where resource investment decisions get locked in
+incrementally:
+
+    sys_unexpanded = SystemParams("path/to/data")
+    cem = ExpansionProblem(sys_unexpanded, chronologies, eue_params, eue_maxes, optimizer)
+    solve!(cem)
+    sys_expanded = SystemParams(cem)
+
+"""
 mutable struct ExpansionProblem
 
     model::JuMP.Model

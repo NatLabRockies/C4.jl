@@ -16,6 +16,9 @@ import JuMP: value
 
 export iterate_ra_cem
 
+"""
+[`iterate_ra_cem` docstring placeholder]
+"""
 function iterate_ra_cem(
     sys::SystemParams, base_chronologies::Vector{DispatchProxyMappings},
     max_neue::Float64, optimizer; ra_optimizer=nothing,

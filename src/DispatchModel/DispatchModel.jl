@@ -34,6 +34,9 @@ export DispatchProblem, DispatchSequence, DispatchDay, DispatchProxyMappings,
        n_represented_hours, cost, co2, demand, co2_offset_cost,
        annualized_cost, annualized_co2, annualized_demand, annualized_co2_offset_cost
 
+"""
+[`DispatchProblem` docstring placeholder]
+"""
 struct DispatchProblem{D<:DispatchSequence}
 
     model::JuMP.Model

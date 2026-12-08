@@ -7,6 +7,7 @@ makedocs(
         "Home" => "index.md",
         "Installation" => "installation.md",
         "Quick Start" => "quickstart.md",
+        "User Manual" => "usermanual.md",
         "Input Data Format" => "inputdata.md",
         "Internal Architecture" => "architecture.md"]
 )

@@ -16,6 +16,21 @@ name(tech::TechnologyParams) = tech.name
 
 const EntityParams = Union{TechnologyParams, SiteParams, FuelParams}
 
+"""
+`SystemParams` instances store input parameters descibing system demand, fuels,
+and existing and expansion candidate thermal generation, variable generation,
+and storage technologies.
+
+In practice, `SystemParams` objects are typically created by loading in data
+from a system representation stored on disk as directories of CSV files:
+
+    sys = SystemParams("path/to/system/datafiles")
+
+`SystemParams` structs can be provided to `C4.IterationModel.iterate_ra_cem` to
+perform automatic RA-CEM feedback loops, or used as the basis for formulating
+individual `C4.AdequacyModel.AdequacyProblem`s,
+`C4.DispatchModel.DispatchProblem`s, and `C4.ExpansionModel.ExpansionProblem`s.
+"""
 struct SystemParams <: DispatchableSystem
 
     name::String

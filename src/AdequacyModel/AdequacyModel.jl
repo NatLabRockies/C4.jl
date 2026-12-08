@@ -26,6 +26,9 @@ include("mean_variance.jl")
 include("AdequacyParams.jl")
 include("AdequacyOptimization.jl")
 
+"""
+[`AdequacyProblem` docstring placeholder]
+"""
 struct AdequacyProblem
 
     sys::SystemParams
