@@ -3,6 +3,21 @@
     margin: 0 auto;
 }
 
+.units {
+    color: #888;
+    font-size: smaller;
+    font-style: italic;
+    font-weight: normal;
+}
+
+.units::before {
+    content: "[";
+}
+
+.units::after{
+    content: "]";
+}
+
 #datatree ul {
     margin: 0;
     padding: 0;

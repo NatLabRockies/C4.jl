@@ -12,8 +12,8 @@ struct StorageExistingParams <: DispatchableStorageTech
     roundtrip_efficiency::Float64
 
     cost_vom::InvestmentDataArray{Float64} # $/MWh
-    cost_fom_power::InvestmentDataArray{Float64} # $/MWh
-    cost_fom_energy::InvestmentDataArray{Float64} # $/MWh
+    cost_fom_power::InvestmentDataArray{Float64} # $/MW-year
+    cost_fom_energy::InvestmentDataArray{Float64} # $/MWh-year
 
     sites::Vector{StorageExistingSiteParams}
 
@@ -45,8 +45,8 @@ struct StorageCandidateParams
     cost_vom::InvestmentDataArray{Float64} # $/MWh
     cost_fom_power::InvestmentDataArray{Float64} # $/MWh
     cost_fom_energy::InvestmentDataArray{Float64} # $/MWh
-    cost_overnightcapital_power::InvestmentDataArray{Float64} # annualized $/MW
-    cost_overnightcapital_energy::InvestmentDataArray{Float64} # annualized $/MWh
+    cost_overnightcapital_power::InvestmentDataArray{Float64} # $/MW
+    cost_overnightcapital_energy::InvestmentDataArray{Float64} # $/MWh
 
     capital_recovery_period::Int # years
 

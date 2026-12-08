@@ -31,12 +31,6 @@ Properties that vary across investment periods are defined in separate files, wi
 |    2030       |      20      |
 |    2050       |      30      |
 
-```
-investment_year,Battery Site A
-2030,20
-2050,30
-```
-
 ## Properties varying by operating period
 Properties that vary across operating periods are defined similarly, although the rows of these files are indexed jointly on multiple columns: `investment_year`, `dispatch_year`, `day`, and `hour`. For example, `/variable/candidate/site_availability.csv` might contain:
 
@@ -63,7 +57,7 @@ days in a given dispatch year, is expected to match across all investment years.
 
 ## Full input data specification
 
-The full set of files required to specify a C4 system, including the static property columns required inside `sites.csv` and `techs.csv` files, are:
+The full set of files required to specify a C4 system, including the static property columns required inside `sites.csv` and `techs.csv` files, are described below. The expected units are provided in `[square brackets]`. When units are not provided, they represent a unitless numeric quantity (usually fractional).
 
 ```@raw html
 <div id="datatree">
@@ -71,6 +65,7 @@ The full set of files required to specify a C4 system, including the static prop
     <li class="file">
         demand.csv
         <span class="op-periods">operating periods</span>
+        <span class="units">MW</span>
     </li>
     <li class="folder">
         fuel
@@ -78,13 +73,14 @@ The full set of files required to specify a C4 system, including the static prop
             <li class="file">
                 fuels.csv
                 <ul>
-                    <li class="id">fuel</li>
-                    <li>co2_factor</li>
+                    <li class="id">fuel <span class="units">text id</span></li>
+                    <li>co2_factor <span class="units">kg/MMBtu</span></li>
                 </ul>
             </li>
             <li class="file">
                 fuel_cost.csv
                 <span class="inv-periods">investment periods</span>
+                <span class="units">$/MMBtu</span>
             </li>
         </ul>
     </li>
@@ -97,16 +93,16 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
-                            <li>fuel</li>
-                            <li>heat_rate</li>
-                            <li>startup_heat</li>
-                            <li>unit_size</li>
-                            <li>min_gen</li>
-                            <li>max_ramp</li>
-                            <li>min_uptime</li>
-                            <li>min_downtime</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
+                            <li>fuel <span class="units">fuel id</span></li>
+                            <li>heat_rate <span class="units">MMBtu/MWh</span></li>
+                            <li>startup_heat <span class="units">MMBtu/start</span></li>
+                            <li>unit_size <span class="units">MW/unit</span></li>
+                            <li>min_gen <span class="units">MW/unit</span></li>
+                            <li>max_ramp <span class="units">MW/h/unit</span></li>
+                            <li>min_uptime <span class="units">h</span></li>
+                            <li>min_downtime <span class="units">h</span></li>
                         </ul>
                     <li class="file">
                         tech_rating.csv
@@ -115,28 +111,33 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         tech_cost_fom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         sites.csv
                         <ul>
-                            <li>tech</li>
-                            <li class="id">site</li>
+                            <li>tech <span class="units">tech id</span></li>
+                            <li class="id">site <span class="units">text id</span></li>
                         </ul>
                     <li class="file">
                         site_units.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">units</span>
                     </li>
                     <li class="file">
                         site_mttf.csv
                         <span class="op-periods">operating periods</span>
+                        <span class="units">hours</span>
                     </li>
                     <li class="file">
                         site_mttr.csv
                         <span class="op-periods">operating periods</span>
+                        <span class="units">hours</span>
                     </li>
                 </ul>
             </li>
@@ -146,21 +147,22 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
-                            <li>fuel</li>
-                            <li>heat_rate</li>
-                            <li>startup_heat</li>
-                            <li>unit_size</li>
-                            <li>min_gen</li>
-                            <li>max_ramp</li>
-                            <li>min_uptime</li>
-                            <li>min_downtime</li>
-                            <li>capital_recovery_period</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
+                            <li>fuel <span class="units">fuel id</span></li>
+                            <li>heat_rate <span class="units">MMBtu/MWh</span></li>
+                            <li>startup_heat <span class="units">MMBtu/start</span></li>
+                            <li>unit_size <span class="units">MW/unit</span></li>
+                            <li>min_gen <span class="units">MW/unit</span></li>
+                            <li>max_ramp <span class="units">MW/h/unit</span></li>
+                            <li>min_uptime <span class="units">h</span></li>
+                            <li>min_downtime <span class="units">h</span></li>
+                            <li>capital_recovery_period <span class="units">years</span></li>
                         </ul>
                     <li class="file">
                         tech_max_units.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">units/year</span>
                     </li>
                     <li class="file">
                         tech_rating.csv
@@ -169,22 +171,27 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         tech_mttf.csv
                         <span class="op-periods">operating periods</span>
+                        <span class="units">hours</span>
                     </li>
                     <li class="file">
                         tech_mttr.csv
                         <span class="op-periods">operating periods</span>
+                        <span class="units">hours</span>
                     </li>
                     <li class="file">
                         tech_cost_capital.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW</span>
                     </li>
                     <li class="file">
                         tech_cost_fom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                 </ul>
             </li>
@@ -199,22 +206,24 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
                         </ul>
                     <li class="file">
                         tech_cost_fom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         sites.csv
                         <ul>
-                            <li>tech</li>
-                            <li class="id">site</li>
+                            <li>tech <span class="units">tech id</span></li>
+                            <li class="id">site <span class="units">text id</span></li>
                         </ul>
                     <li class="file">
                         site_availability.csv
@@ -223,6 +232,7 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         site_capacity.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">MW</span>
                     </li>
                 </ul>
             </li>
@@ -232,27 +242,30 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
-                            <li>capital_recovery_period</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
+                            <li>capital_recovery_period <span class="units">years</span></li>
                         </ul>
                     <li class="file">
                         tech_cost_capital.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW</span>
                     </li>
                     <li class="file">
                         tech_cost_fom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         sites.csv
                         <ul>
-                            <li>tech</li>
-                            <li class="id">site</li>
+                            <li>tech <span class="units">tech id</span></li>
+                            <li class="id">site <span class="units">text id</span></li>
                         </ul>
                     <li class="file">
                         site_availability.csv
@@ -261,6 +274,7 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         site_capacity_max.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">MW/year</span>
                     </li>
                 </ul>
             </li>
@@ -275,32 +289,36 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
-                            <li>duration</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
+                            <li>duration <span class="units">hours</span></li>
                             <li>roundtrip_efficiency</li>
                         </ul>
                     <li class="file">
                         tech_cost_fom_power.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_fom_energy.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         sites.csv
                         <ul>
-                            <li>tech</li>
-                            <li class="id">site</li>
+                            <li>tech <span class="units">tech id</span></li>
+                            <li class="id">site <span class="units">text id</span></li>
                         </ul>
                     <li class="file">
                         site_capacity.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">MW</span>
                     </li>
                 </ul>
             </li>
@@ -310,40 +328,47 @@ The full set of files required to specify a C4 system, including the static prop
                     <li class="file">
                         techs.csv
                         <ul>
-                            <li class="id">tech</li>
-                            <li>category</li>
+                            <li class="id">tech <span class="units">text id</span></li>
+                            <li>category <span class="units">text</span></li>
                             <li>roundtrip_efficiency</li>
-                            <li>capital_recovery_period</li>
-                            <li>duration_min</li>
-                            <li>duration_max</li>
+                            <li>capital_recovery_period <span class="units">years</span></li>
+                            <li>duration_min <span class="units">hours</span></li>
+                            <li>duration_max <span class="units">hours</span></li>
                         </ul>
                     <li class="file">
                         tech_cost_capital_power.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW</span>
                     </li>
                     <li class="file">
                         tech_cost_capital_energy.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         tech_cost_fom_power.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MW/year</span>
                     </li>
                     <li class="file">
                         tech_cost_fom_energy.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh/year</span>
                     </li>
                     <li class="file">
                         tech_cost_vom.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">$/MWh</span>
                     </li>
                     <li class="file">
                         tech_power_max.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">MW/year</span>
                     </li>
                     <li class="file">
                         tech_energy_max.csv
                         <span class="inv-periods">investment periods</span>
+                        <span class="units">MWh/year</span>
                     </li>
                 </ul>
             </li>

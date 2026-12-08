@@ -28,7 +28,7 @@ struct ThermalExistingParams <: DispatchableThermalTech
     startup_heat::Float64 # MMBtu/start
 
     cost_vom::InvestmentDataArray{Float64} # $/MWh
-    cost_fom::InvestmentDataArray{Float64} # $/MWh
+    cost_fom::InvestmentDataArray{Float64} # $/MW-year
 
     unit_size::Float64 # MW/unit
     rating::DispatchDataArray{Float64}
@@ -89,7 +89,7 @@ struct ThermalCandidateParams
     startup_heat::Float64 # MMBtu/start
 
     cost_vom::InvestmentDataArray{Float64} # $/MWh
-    cost_fom::InvestmentDataArray{Float64} # $/MW
+    cost_fom::InvestmentDataArray{Float64} # $/MW-year
     cost_overnightcapital::InvestmentDataArray{Float64} # $/MW
 
     capital_recovery_period::Int # years

@@ -48,9 +48,9 @@ struct VariableCandidateParams
     name::String
     category::String
 
-    cost_overnightcapital::InvestmentDataArray{Float64} # annualized $/MW
+    cost_overnightcapital::InvestmentDataArray{Float64} # $/MW
     cost_vom::InvestmentDataArray{Float64} # $/MWh
-    cost_fom::InvestmentDataArray{Float64} # $/MWh
+    cost_fom::InvestmentDataArray{Float64} # $/MW-year
 
     capital_recovery_period::Int # years
 
