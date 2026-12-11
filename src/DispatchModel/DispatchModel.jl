@@ -35,7 +35,58 @@ export DispatchProblem, DispatchSequence, DispatchDay, DispatchProxyMappings,
        annualized_cost, annualized_co2, annualized_demand, annualized_co2_offset_cost
 
 """
-[`DispatchProblem` docstring placeholder]
+A `DispatchProblem` combines a JuMP mathematical programming formulation of an
+economic dispatch operations problem with its necessary input data parameters.
+Unlike an `AdequacyProblem` or an `ExpansionProblem`, a single
+`DispatchProblem` corresponds to a single investment year, specified by the
+`invyear` postitional input parameter.
+
+    DispatchProblem(sys::SystemParams, invyear::Int,
+                    periods::DispatchProxyMappings, optimzer; kwargs...)
+
+`periods` is an instance of a `DispatchProxyMappings` object describing how
+operations chronology should be represented in the formulated problem. While an
+`ExpansionProblem` typically involves some degree of time series aggregation
+to maintain computational tractability, `DispatchProblem`s are often formulated
+with a full chronological representation, e.g. with
+`periods = fullchronologyperiods(sys, dispatchyear_idx)`.
+
+`optimizer` is a `MathOptInterface`-compatible optimization solver (for
+example, provided by the `HiGHS` or `Gurobi` modules).
+
+## Keyword Arguments
+
+`voll` - `Float64` value corresponding to the system's value of lost load /
+         unserved energy penalty in \\\$/MWh. Defaults to `NaN`, which indicates a hard
+         power balance constraint (the dispatch problem will return as
+         infeasible unless supply and demand can be balanced in all time
+         periods).
+
+`co2_intensity_max` - `Float64` value specifying the system's carbon intensity
+                      target in kg/MWh (g/kWh). Emissions above this threshold
+                      will be penalized according to the system's
+                      `co2_offset_price`. The default value of `NaN` indicates
+                      no carbon target should be enforced.
+
+`co2_offset_price` - `Float64` value specifying the offset cost in \\\$/tonne
+                     incurred by carbon emissions above the stated intensity
+                     target (see above).
+
+`unit_commitment` - `Bool` value indicating whether to enforce thermal
+                    generation minimum dispatch levels and minimum up- and
+                    down-time constraints. When set to `true` the dispatch
+                    problem is formulated as a mixed integer problem, otherwise
+                    it is a continuous linear program.
+
+## Solving `DispatchProblem`s
+
+A `DispatchProblem` is formulated and solved as:
+
+```julia
+sys = SystemParams("path/to/data")
+dispatch = DispatchProblem(sys, invyear, chronology, optimizer)
+solve!(dispatch)
+```
 """
 struct DispatchProblem{D<:DispatchSequence}
 

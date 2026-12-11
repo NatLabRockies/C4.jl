@@ -17,9 +17,9 @@ name(tech::TechnologyParams) = tech.name
 const EntityParams = Union{TechnologyParams, SiteParams, FuelParams}
 
 """
-`SystemParams` instances store input parameters descibing system demand, fuels,
-and existing and expansion candidate thermal generation, variable generation,
-and storage technologies.
+`SystemParams` instances store power system investment and operations input
+parameters describing system demand, fuels, and existing and expansion
+candidate thermal generation, variable generation, and storage resources.
 
 In practice, `SystemParams` objects are typically created by loading in data
 from a system representation stored on disk as directories of CSV files:

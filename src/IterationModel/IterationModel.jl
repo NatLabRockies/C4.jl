@@ -17,7 +17,99 @@ import JuMP: value
 export iterate_ra_cem
 
 """
-[`iterate_ra_cem` docstring placeholder]
+Iterates between resource adequacy and capacity expansion steps to find a
+least-cost portfolio expansion plan meeting a normalized expected unserved
+energy (NEUE) target in each investment year.
+
+    iterate_ra_cem(
+        sys::SystemParams,
+        base_chronologies::Vector{DispatchProxyMappings},
+        max_neue::Float64, optimizer; kwargs...)
+
+`base_chronologies` provides a vector of `DispatchProxyMappings` specifying
+how system operations chronologies should be represented for each investment
+year. These initial chronologies may be augmented with new stress periods over
+the ccourse of the iteration, if
+the `aspp` keyword if provided (see below). Chronologies are typically
+initialized using one of the representative period selection functions:
+
+```julia
+# Define four seasonal representative periods per investment year
+chronologies = [seasonalperiods(sys, invyear)
+                for invyear in 1:n_investment_years(sys.times)]
+```
+
+`max_neue` specifies the probabilistic adequacy target the system should be
+expanded to meet in every investment year, in terms of parts-per-million
+unserved energy (ppm).
+
+`optimizer` is a `MathOptInterface`-compatible optimization solver (for
+example, provided by the `HiGHS` or `Gurobi` modules).
+
+## Keyword Arguments
+
+`outfile` is a `String` filepath indicating the location on the filesystem
+to write a DuckDB database of capacity expansion, resource adequacy, and
+dispatch results. Defaults to the empty string (`""`), in which case no
+database will be created.
+
+`ra_optimizer` allows providing a separate `MathOptInterface`-compatible
+optimization solver as an alternative to the value provided in `optimizer`.
+This secondary solver
+will be used specifically for solving resource adequacy assessment problems.
+This can be useful if using a single-instance commerical solver license for
+capacity expansion and dispatch, while still wanting to parallelize
+probabilistic adequacy asssessment runs (for example, by providing a separate
+open source solver). Defaults to the value provided by `optimizer`.
+
+`neue_tol` is a `Float64` specifying the relative convergence tolerance for the
+iteration's NEUE target. For example, if `max_neue` is `10.0` and
+`neue_tol` is `0.05`, adequacy levels up to 10.5 ppm will still be considered
+acceptable. Defaults to `0.001`.
+
+`nsamples` is an `Int` specifying the number of Monte Carlo samples to be used
+in probabilistic resource adequacy checks of every dispatch year. If `sys`
+provides 10 dispatch years and `nsamples` is set to `1000`, 10 x 1000 = 10,000 years of
+operations will be evaluated for each investment year. Defaults to `1000`.
+
+`aspp` is a `Bool` specifying whether adaptive stress period planning should be
+used to automatically identify a new critical resource adequacy period in each
+iteration step, augmenting the inital `base_chronologies` provided.
+Stress periods are currently identified by taking the day with the highest EUE
+across all dispatch years in each investment year, as determined by each
+resource adequacy assessment check. Defaults to `true`.
+
+`skip_existing_stress_periods` is a `Bool` specifying how stress period
+additions should be handled when the maximum EUE day has already been
+explicitly included in the capacity expansion problem as a stress period. When
+`true` and this situation occurs, no new stress day will be added. When
+`false`, the first day before the maximum-EUE day that hasn't already been
+chosen as a stress period will be selected instead. Defaults to `false`.
+
+`check_dispatch_invyears` is a variable-length vector of `Int` specifying
+which investment years should be dispatched with a standalone full chronology
+economic dispatch after the capacity expansion process has converged to a
+resource-adequate system. Investment years are specified by their index, not
+their value (e.g., if `sys` describes two investment years, 2035 and 2050,
+running the dispatch check for 2050 would be specified with the investment year
+index `2` rather than the literal year `2050`). Each dispatch year associated
+with the investment year will be dispatched independently.
+Defaults to the empty vector (no investment years will be checked).
+
+The `co2_intensity_max`, `co2_offset_price`, and `unit_commitment` keywords
+are defined consistent with their definitions in `DispatchProblem` (Note that
+`unit_commitment` only applies to the capacity expansion stage: adequacy checks
+and post-expansion full chronology dispatch checks never use unit commitment).
+
+The `cem_voll` and `check_dispatch_voll` keywords correspond to the `voll`
+keyword argument to
+`DispatchProblem`, but are used in different contexts (`cem_voll` in the
+capacity expansion operations formulation, and `check_dispatch_voll` in the
+dispatch check for the years specified in `check_dispatch_invyears`.
+
+The `wacc` keyword argument is defined according to its corresponding
+definition in `ExpansionProblem`.
+
 """
 function iterate_ra_cem(
     sys::SystemParams, base_chronologies::Vector{DispatchProxyMappings},

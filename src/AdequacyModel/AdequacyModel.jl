@@ -27,7 +27,36 @@ include("AdequacyParams.jl")
 include("AdequacyOptimization.jl")
 
 """
-[`AdequacyProblem` docstring placeholder]
+An `AdequacyProblem` is a thin wrapper around a `SystemParams` object that can
+be used to formulate multiple instances of resource adequacy assessment
+problems with probabilistic input parameters.
+
+    AdequacyProblem(sys::SystemParams, optimizer; kwargs...)
+
+`optimizer` is a `MathOptInterface`-compatible optimization solver (for
+example, provided by the `HiGHS` or `Gurobi` modules).
+
+## Keyword Arguments
+
+`samples` is an `Int` value specifying how many Monte Carlo samples should be
+used in the probabilistic adequacy assessment. This is a mandatory keyword
+argument with no default value.
+
+`threaded` is a `Bool` indicating whether samples should be assessed serially
+on a single thread (`false`), or in parallel across multiple threads (`true`).
+Defaults to `true`.
+
+## Solving `AdequacyProblem`s
+
+An `AdequacyProblem` is formulated and solved as:
+
+```julia
+adequacyproblem = AdequacyProblem(sys, optimizer, samples=1000)
+adequacysolution = solve(adequacyproblem)
+```
+Note that unlike `DispatchProblem`s and `ExpansionProblem`s, `AdequacyProblem`
+solutions are stored in a new solution data structure, rather than in-place
+in the same data structure as the problem.
 """
 struct AdequacyProblem
 

@@ -41,7 +41,59 @@ export ExpansionProblem, EUECuttingPlaneParams, warmstart_builds!, solve!,
        nullestimator, neues_internal
 
 """
-[`ExpansionProblem` docstring placeholder]
+An `ExpansionProblem` combines a JuMP mathematical programming formulation of
+a capacity expansion problem (including an embedded operations representation
+and probabilistic adequacy estimation function) with its necessary input data
+parameters.
+
+    cem = ExpansionProblem(
+        sys::SystemParams, chronologies::Vector{DispatchProxyMappings},
+        riskparams::Vector{Vector{EUECuttingPlaneParams}},
+        eue_maxes::Vector{Float64}, optimizer; kwargs...)
+
+`chronologies`, `riskparams`, and `eue_maxes` are vectors with lengths
+corresponding to the number of investment years defined in `sys`.
+
+`chronologies` provides `DispatchProxyMappings` specifying how system
+operations chronologies should be represented for each investment year.
+
+`riskparams` provides a vector of `EUECuttingPlaneParams`, specifying the
+cutting planes to be used to estimate system EUE in each investment year.
+
+`eue_maxes` provides a vector of maximum EUE values to be enforced (according
+to EUE estimates from the corresponding set of cutting planes) in each
+investment year.
+
+`optimizer` is a `MathOptInterface`-compatible optimization solver (for
+example, provided by the `HiGHS` or `Gurobi` modules).
+
+## Keyword Arguments
+
+`wacc` - `Float64` value specifying the weighted average cost of capital
+         used to calculate capital investment financing costs (as a function
+         of resource overnight capital costs and capital recovery periods),
+         as well as the time value of money used to discount future cashflows
+         back to `npv_year`.
+
+`npv_year` - An `Int` value specifying the investment year cash flows should
+             be discounted relative to. Defaults to the first investment year
+             in the `SystemParams` input.
+
+The `cem_voll`, `co2_intensity_max`, `co2_offset_price`, and `unit_commitment`
+keyword arguments are defined according to their corresponding definitions in
+`DispatchProblem`.
+
+## Solving `ExpansionProblem`s
+
+An `ExpansionProblem` is formulated and solved as:
+
+```julia
+sys = SystemParams("path/to/data")
+cem = ExpansionProblem(sys, chronologies, eue_params, eue_maxes, optimizer)
+solve!(cem)
+```
+
+## Creating new `SystemParams`
 
 After an `ExpansionProblem` has been solved, it can be used as the basis for
 creating a new, augmented `SystemParams` instance with resource expansion
@@ -52,10 +104,12 @@ on the results of a previous capacity expansion, or performing multi-step
 capacity expansions where resource investment decisions get locked in
 incrementally:
 
-    sys_unexpanded = SystemParams("path/to/data")
-    cem = ExpansionProblem(sys_unexpanded, chronologies, eue_params, eue_maxes, optimizer)
-    solve!(cem)
-    sys_expanded = SystemParams(cem)
+```julia
+sys_unexpanded = SystemParams("path/to/data")
+cem = ExpansionProblem(sys_unexpanded, chronologies, eue_params, eue_maxes, optimizer)
+solve!(cem)
+sys_expanded = SystemParams(cem)
+```
 
 """
 mutable struct ExpansionProblem
